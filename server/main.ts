@@ -203,5 +203,5 @@ server.listen(config.port, "127.0.0.1", () => {
   const keys = keyStatus();
   console.log(`Studio running at http://localhost:${config.port}${config.mock ? "  [MOCK MODE — no API calls, no cost]" : ""}`);
   console.log(`Library: ${paths.library}`);
-  console.log(`Keys (${paths.env}): fal ${keys.fal ? "✓" : "✗ missing"} · ModelArk ${keys.modelark ? "✓" : "✗ missing"}`);
+  console.log(`Keys (${paths.env}, picked up live): fal ${keys.fal ? "✓" : "✗ missing"} · ModelArk ${keys.modelark ? "✓" : "✗ missing"}`);
 });

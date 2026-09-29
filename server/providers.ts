@@ -14,7 +14,7 @@ export class ProviderError extends Error {}
 
 function requireKey(name: "FAL_KEY" | "ARK_API_KEY") {
   const key = secret(name);
-  if (!key) throw new ProviderError(`${name} is not set — paste it into ~/Studio/.env and restart`);
+  if (!key) throw new ProviderError(`${name} is not set — paste it into ~/Studio/.env`);
   return key;
 }
 

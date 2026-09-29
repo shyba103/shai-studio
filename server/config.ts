@@ -23,16 +23,17 @@ if (!fs.existsSync(paths.env)) {
   fs.chmodSync(paths.env, 0o600);
 }
 
-// Minimal KEY=VALUE parser. Values are loaded into process.env and never logged or sent to the browser.
-function loadEnvFile(file: string) {
+// Minimal KEY=VALUE parser. Values are never logged or sent to the browser.
+function parseEnvFile(file: string) {
+  const out: Record<string, string> = {};
   for (const line of fs.readFileSync(file, "utf8").split("\n")) {
     const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
     if (!m || m[2] === "") continue;
-    const value = m[2].replace(/^(['"])(.*)\1$/, "$2");
-    if (process.env[m[1]] === undefined) process.env[m[1]] = value;
+    out[m[1]] = m[2].replace(/^(['"])(.*)\1$/, "$2");
   }
+  return out;
 }
-loadEnvFile(paths.env);
+for (const [k, v] of Object.entries(parseEnvFile(paths.env))) if (process.env[k] === undefined) process.env[k] = v;
 
 export const config = {
   port: Number(process.env.STUDIO_PORT || 4477),
@@ -42,6 +43,14 @@ export const config = {
   arkSeedanceModel: process.env.ARK_SEEDANCE_MODEL || "dreamina-seedance-2-5-260628",
 };
 
+// Keys are re-read when ~/Studio/.env changes, so pasting a key takes effect without a restart.
+let envCache = { mtimeMs: 0, values: {} as Record<string, string> };
 export function secret(name: "FAL_KEY" | "ARK_API_KEY"): string | undefined {
-  return process.env[name] || undefined;
+  try {
+    const { mtimeMs } = fs.statSync(paths.env);
+    if (mtimeMs !== envCache.mtimeMs) envCache = { mtimeMs, values: parseEnvFile(paths.env) };
+  } catch {
+    // Missing .env — fall back to the process environment.
+  }
+  return envCache.values[name] || process.env[name] || undefined;
 }

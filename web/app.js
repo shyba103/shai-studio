@@ -346,7 +346,7 @@ async function boot() {
   state.models = s.models;
   $("#mockBadge").hidden = !s.mock;
   $("#keys").innerHTML = [["fal", s.keys.fal], ["ModelArk", s.keys.modelark]]
-    .map(([n, ok]) => `<span class="badge ${ok ? "ok" : "missing"}" title="${ok ? "Key loaded" : `Add key to ${esc(s.envFile)} and restart`}">${n} ${ok ? "✓" : "✗"}</span>`).join("");
+    .map(([n, ok]) => `<span class="badge ${ok ? "ok" : "missing"}" title="${ok ? "Key loaded" : `Add key to ${esc(s.envFile)} (no restart needed)`}">${n} ${ok ? "✓" : "✗"}</span>`).join("");
   for (const m of s.models) {
     $("#model").add(new Option(`${m.kind === "video" ? "🎬" : "🖼"} ${m.label}`, m.id));
     $("#filterModel").add(new Option(m.label, m.id));
