@@ -1,0 +1,163 @@
+import fs from "node:fs";
+import { config, secret } from "./config.ts";
+import type { AssetRow } from "./db.ts";
+import type { ProviderCall } from "./models.ts";
+
+export type Output = { url: string; kind: "image" | "video" | "audio" };
+export type PollResult =
+  | { state: "pending" }
+  | { state: "done"; outputs: Output[]; result: any }
+  | { state: "failed"; error: string; result?: any };
+export type Submitted = { requestId: string; meta: Record<string, unknown> };
+
+export class ProviderError extends Error {}
+
+function requireKey(name: "FAL_KEY" | "ARK_API_KEY") {
+  const key = secret(name);
+  if (!key) throw new ProviderError(`${name} is not set — paste it into ~/Studio/.env and restart`);
+  return key;
+}
+
+async function readJson(res: Response) {
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { raw: text.slice(0, 500) };
+  }
+}
+
+function errorMessage(status: number, data: any) {
+  const detail = data?.error?.message ?? data?.error?.code ?? data?.detail ?? data?.message ?? data?.raw;
+  const text = typeof detail === "string" ? detail : JSON.stringify(detail);
+  return `HTTP ${status}${text ? `: ${text}` : ""}`;
+}
+
+// ---------------- fal ----------------
+
+const FAL_QUEUE = "https://queue.fal.run";
+const FAL_REST = "https://rest.fal.ai";
+
+const falHeaders = () => ({ Authorization: `Key ${requireKey("FAL_KEY")}`, "Content-Type": "application/json" });
+
+/** Uploads a local file to fal storage and returns a public URL any provider can fetch. */
+export async function falUpload(asset: AssetRow): Promise<string> {
+  if (asset.bytes > 90 * 1024 * 1024) throw new ProviderError(`${asset.name} is over 90 MB — trim it before using as a reference`);
+  const init = await fetch(`${FAL_REST}/storage/upload/initiate?storage_type=fal-cdn-v3`, {
+    method: "POST",
+    headers: falHeaders(),
+    body: JSON.stringify({ content_type: asset.mime, file_name: asset.name }),
+  });
+  const data = await readJson(init);
+  if (!init.ok) throw new ProviderError(`fal upload init failed: ${errorMessage(init.status, data)}`);
+  const put = await fetch(data.upload_url, {
+    method: "PUT",
+    headers: { "Content-Type": asset.mime },
+    body: fs.readFileSync(asset.path),
+  });
+  if (!put.ok) throw new ProviderError(`fal upload failed: HTTP ${put.status}`);
+  return data.file_url;
+}
+
+async function falSubmit(endpoint: string, input: Record<string, unknown>): Promise<Submitted> {
+  const res = await fetch(`${FAL_QUEUE}/${endpoint}`, { method: "POST", headers: falHeaders(), body: JSON.stringify(input) });
+  const data = await readJson(res);
+  if (!res.ok) throw new ProviderError(`fal rejected the request: ${errorMessage(res.status, data)}`);
+  return { requestId: data.request_id, meta: { endpoint, status_url: data.status_url, response_url: data.response_url } };
+}
+
+async function falPoll(meta: Record<string, any>): Promise<PollResult> {
+  const res = await fetch(meta.status_url, { headers: falHeaders() });
+  const status = await readJson(res);
+  if (!res.ok) return { state: "failed", error: `fal status: ${errorMessage(res.status, status)}` };
+  if (status.status !== "COMPLETED") return { state: "pending" };
+  const out = await fetch(meta.response_url, { headers: falHeaders() });
+  const result = await readJson(out);
+  if (!out.ok) return { state: "failed", error: `fal: ${errorMessage(out.status, result)}`, result };
+  const outputs = falOutputs(result);
+  if (!outputs.length) return { state: "failed", error: "fal returned no output files", result };
+  return { state: "done", outputs, result };
+}
+
+function falOutputs(result: any): Output[] {
+  const out: Output[] = [];
+  if (result?.video?.url) out.push({ url: result.video.url, kind: "video" });
+  for (const img of result?.images ?? []) if (img?.url) out.push({ url: img.url, kind: "image" });
+  if (result?.image?.url) out.push({ url: result.image.url, kind: "image" });
+  if (result?.audio?.url) out.push({ url: result.audio.url, kind: "audio" });
+  return out;
+}
+
+// ---------------- BytePlus ModelArk ----------------
+
+const arkHeaders = () => ({ Authorization: `Bearer ${requireKey("ARK_API_KEY")}`, "Content-Type": "application/json" });
+
+async function arkSubmit(body: Record<string, unknown>): Promise<Submitted> {
+  const res = await fetch(`${config.arkBaseUrl}/contents/generations/tasks`, {
+    method: "POST",
+    headers: arkHeaders(),
+    body: JSON.stringify({ model: config.arkSeedanceModel, ...body }),
+  });
+  const data = await readJson(res);
+  if (!res.ok || !data.id) throw new ProviderError(`ModelArk rejected the request: ${errorMessage(res.status, data)}`);
+  return { requestId: data.id, meta: { model: config.arkSeedanceModel } };
+}
+
+async function arkPoll(requestId: string): Promise<PollResult> {
+  const res = await fetch(`${config.arkBaseUrl}/contents/generations/tasks/${encodeURIComponent(requestId)}`, { headers: arkHeaders() });
+  const data = await readJson(res);
+  if (!res.ok) return { state: "failed", error: `ModelArk status: ${errorMessage(res.status, data)}` };
+  switch (String(data.status).toLowerCase()) {
+    case "succeeded": {
+      const videoUrl = data.content?.video_url;
+      if (!videoUrl) return { state: "failed", error: "ModelArk succeeded without a video_url", result: data };
+      return { state: "done", outputs: [{ url: videoUrl, kind: "video" }], result: data };
+    }
+    case "failed":
+    case "cancelled":
+    case "canceled":
+    case "expired":
+      return { state: "failed", error: data.error?.message ?? `ModelArk task ${data.status}`, result: data };
+    default:
+      return { state: "pending" };
+  }
+}
+
+// ---------------- mock (STUDIO_MOCK=1: exercises the whole pipeline without network or cost) ----------------
+
+const mockStarted = new Map<string, number>();
+
+function mockSubmit(call: ProviderCall): Submitted {
+  const requestId = `mock-${Math.random().toString(36).slice(2, 10)}`;
+  mockStarted.set(requestId, Date.now());
+  return { requestId, meta: { mock: true, call } };
+}
+
+function mockPoll(requestId: string, meta: any): PollResult {
+  const started = mockStarted.get(requestId) ?? 0;
+  if (Date.now() - started < 3000) return { state: "pending" };
+  const endpoint: string = meta.call?.endpoint ?? "modelark";
+  const kind = /video|seedance|kling|topaz|modelark/.test(endpoint) ? "video" : "image";
+  return { state: "done", outputs: [{ url: `mock:${kind}`, kind }], result: { mock: true, usage: { total_tokens: 100000 } } };
+}
+
+// ---------------- dispatch ----------------
+
+export async function uploadAsset(asset: AssetRow) {
+  if (config.mock) return `https://mock.invalid/${asset.sha256}`;
+  return falUpload(asset);
+}
+
+export async function submit(call: ProviderCall): Promise<Submitted> {
+  if (config.mock) return mockSubmit(call);
+  return call.provider === "fal" ? falSubmit(call.endpoint, call.input) : arkSubmit(call.body);
+}
+
+export async function poll(provider: string, requestId: string, meta: Record<string, unknown>): Promise<PollResult> {
+  if (config.mock || meta.mock) return mockPoll(requestId, meta);
+  return provider === "fal" ? falPoll(meta) : arkPoll(requestId);
+}
+
+export function keyStatus() {
+  return { fal: Boolean(secret("FAL_KEY")), modelark: Boolean(secret("ARK_API_KEY")) };
+}

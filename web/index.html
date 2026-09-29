@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Studio</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Studio <span id="mockBadge" class="badge warn" hidden>MOCK — no API calls</span></div>
+    <div class="spend">
+      <span id="spendText">—</span>
+      <div class="bar"><div id="spendBar"></div></div>
+      <button id="capBtn" class="ghost">Cap</button>
+    </div>
+    <div id="keys" class="keys"></div>
+  </header>
+
+  <main class="layout">
+    <section class="panel create">
+      <label class="field">
+        <span>Model</span>
+        <select id="model"></select>
+      </label>
+      <p id="modelNote" class="note"></p>
+
+      <label class="field">
+        <span>Prompt <label class="inline"><input type="checkbox" id="shotList"> shot list (one prompt per line)</label></span>
+        <textarea id="prompt" rows="6" placeholder="Describe the shot… refer to references as @Image 1, @Video 1, @Audio 1"></textarea>
+      </label>
+
+      <div class="field">
+        <span>References <small id="refLimits"></small></span>
+        <div id="drop" class="drop">
+          <div id="refs" class="refs"></div>
+          <div class="drop-hint">Drop images / videos / audio here or <label class="link">browse<input id="fileInput" type="file" multiple hidden accept="image/*,video/*,audio/*"></label></div>
+        </div>
+      </div>
+
+      <div id="params" class="params"></div>
+
+      <div class="row">
+        <label class="field small"><span>Variations</span><input id="count" type="number" min="1" max="20" value="1"></label>
+        <label class="inline"><input type="checkbox" id="varySeed" checked> random seed per variation</label>
+      </div>
+
+      <div id="cost" class="cost"></div>
+      <button id="go" class="primary" disabled>Generate</button>
+      <p id="error" class="error" hidden></p>
+    </section>
+
+    <section class="panel results">
+      <nav class="tabs">
+        <button data-tab="queue" class="active">Queue <span id="activeCount" class="count"></span></button>
+        <button data-tab="library">Library</button>
+        <button data-tab="spend">Spend</button>
+        <div class="filters">
+          <select id="filterModel"><option value="">All models</option></select>
+          <input id="search" type="search" placeholder="Search prompts">
+        </div>
+      </nav>
+      <div id="queue" class="tab"></div>
+      <div id="library" class="tab grid" hidden></div>
+      <div id="spend" class="tab" hidden></div>
+    </section>
+  </main>
+
+  <dialog id="detail"></dialog>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,439 @@
+import type { AssetRow } from "./db.ts";
+
+// Prices verified 2026-09-29 against provider pricing pages. Estimates are shown before every run;
+// ModelArk jobs also record the exact cost from the returned token usage.
+export const PRICES_VERIFIED = "2026-09-29";
+
+export type ParamSpec = {
+  key: string;
+  label: string;
+  type: "select" | "number" | "boolean";
+  options?: (string | number)[];
+  default: string | number | boolean | null;
+  min?: number;
+  max?: number;
+  help?: string;
+};
+
+export type Refs = { image: AssetRow[]; video: AssetRow[]; audio: AssetRow[] };
+export type Params = Record<string, any>;
+export type Estimate = { usd: number; approx: boolean; lines: string[]; warnings: string[] };
+
+export type ProviderCall =
+  | { provider: "fal"; endpoint: string; input: Record<string, unknown> }
+  | { provider: "modelark"; body: Record<string, unknown> };
+
+export type ModelDef = {
+  id: string;
+  label: string;
+  kind: "image" | "video";
+  provider: "fal" | "modelark";
+  refs: { image?: number; video?: number; audio?: number };
+  params: ParamSpec[];
+  note?: string;
+  /** Throws on invalid combinations so nothing is sent (or charged) for a bad request. */
+  validate?(p: Params, refs: Refs): void;
+  estimate(p: Params, refs: Refs): Estimate;
+  build(prompt: string, p: Params, refs: Refs): ProviderCall;
+  /** Exact cost from the provider response, when the provider reports usage. */
+  actualCost?(result: any, p: Params, refs: Refs): number | undefined;
+};
+
+const url = (a: AssetRow) => {
+  if (!a.remote_url) throw new Error(`Reference "${a.name}" has not been uploaded`);
+  return a.remote_url;
+};
+
+// ---------- Seedance 2.5 (token-billed: tokens = W × H × 24fps × seconds / 1024) ----------
+
+const SEEDANCE_DIMS: Record<string, Record<string, [number, number]>> = {
+  "480p": { "16:9": [864, 480], "9:16": [480, 864], "1:1": [640, 640], "4:3": [736, 544], "3:4": [544, 736], "21:9": [1120, 480] },
+  "720p": { "16:9": [1248, 704], "9:16": [704, 1248], "1:1": [960, 960], "4:3": [1120, 832], "3:4": [832, 1120], "21:9": [1504, 640] },
+  "1080p": { "16:9": [1920, 1088], "9:16": [1088, 1920], "1:1": [1440, 1440], "4:3": [1664, 1248], "3:4": [1248, 1664], "21:9": [2176, 928] },
+};
+
+// USD per million tokens. ModelArk: 480p/720p 10.70 (6.40 with video input); 1080p 11.70 (7.00 with video input).
+// fal: $0.0214/1k tokens ≤720p, $0.0234/1k at 1080p, ×0.6 with video input.
+const SEEDANCE_RATES = {
+  modelark: { sd: [10.7, 6.4], hd: [11.7, 7.0] },
+  fal: { sd: [21.4, 21.4 * 0.6], hd: [23.4, 23.4 * 0.6] },
+} as const;
+
+const seedanceParams: ParamSpec[] = [
+  { key: "resolution", label: "Resolution", type: "select", options: ["480p", "720p", "1080p"], default: "1080p" },
+  { key: "ratio", label: "Aspect", type: "select", options: ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9", "adaptive"], default: "9:16" },
+  { key: "duration", label: "Seconds", type: "number", min: 4, max: 30, default: 5 },
+  { key: "generate_audio", label: "Audio", type: "boolean", default: true },
+  {
+    key: "image_role",
+    label: "Images as",
+    type: "select",
+    options: ["reference", "first_frame", "first_last"],
+    default: "reference",
+    help: "reference = omni reference (@Image 1…); first_frame / first_last = animate from frames",
+  },
+  { key: "seed", label: "Seed", type: "number", default: null, help: "empty = random" },
+];
+
+function seedanceValidate(p: Params, refs: Refs) {
+  if (p.image_role === "first_frame" && refs.image.length !== 1) throw new Error("first_frame needs exactly 1 image");
+  if (p.image_role === "first_last" && refs.image.length !== 2) throw new Error("first_last needs exactly 2 images (first, last)");
+  if (p.image_role !== "reference" && (refs.video.length || refs.audio.length))
+    throw new Error("Video/audio references only work with image_role = reference");
+}
+
+function seedanceTokens(p: Params, refs: Refs) {
+  const ratio = p.ratio === "adaptive" ? "16:9" : p.ratio;
+  const [w, h] = SEEDANCE_DIMS[p.resolution][ratio];
+  const perSecond = (w * h * 24) / 1024;
+  const warnings: string[] = [];
+  let inputSeconds = 0;
+  for (const v of refs.video) {
+    if (v.duration == null) warnings.push(`Unknown length for ${v.name}; assuming 15 s of input video`);
+    inputSeconds += v.duration ?? 15;
+  }
+  return { w, h, perSecond, outputTokens: perSecond * p.duration, inputTokens: perSecond * inputSeconds, inputSeconds, warnings };
+}
+
+function seedanceEstimate(provider: "modelark" | "fal") {
+  return (p: Params, refs: Refs): Estimate => {
+    const t = seedanceTokens(p, refs);
+    const tier = p.resolution === "1080p" ? "hd" : "sd";
+    const hasVideo = refs.video.length > 0;
+    const rate = SEEDANCE_RATES[provider][tier][hasVideo ? 1 : 0];
+    const tokens = t.outputTokens + t.inputTokens;
+    const usd = (tokens * rate) / 1e6;
+    const lines = [
+      `${p.duration}s × ${t.w}×${t.h} @24fps ≈ ${Math.round(t.outputTokens).toLocaleString()} tokens`,
+      ...(hasVideo ? [`+ ${t.inputSeconds}s input video ≈ ${Math.round(t.inputTokens).toLocaleString()} tokens`] : []),
+      `× $${rate.toFixed(2)}/M tokens${hasVideo ? " (video-input rate)" : ""} = $${usd.toFixed(3)} ($${(usd / p.duration).toFixed(3)}/s)`,
+    ];
+    // fal's exact output dimensions differ slightly from ModelArk's, so its figure is within ~10%.
+    return { usd, approx: provider === "fal" || p.ratio === "adaptive", lines, warnings: t.warnings };
+  };
+}
+
+const seedanceModelArk: ModelDef = {
+  id: "seedance-2.5",
+  label: "Seedance 2.5 · ModelArk (direct)",
+  kind: "video",
+  provider: "modelark",
+  refs: { image: 30, video: 10, audio: 10 },
+  params: seedanceParams,
+  note: "Cheapest route, native 1080p (10-bit HEVC). Refer to refs in the prompt as @Image 1, @Video 1, @Audio 1.",
+  validate: seedanceValidate,
+  estimate: seedanceEstimate("modelark"),
+  build(prompt, p, refs) {
+    const content: Record<string, unknown>[] = [{ type: "text", text: prompt }];
+    const imageRoles =
+      p.image_role === "first_frame" ? ["first_frame"] : p.image_role === "first_last" ? ["first_frame", "last_frame"] : null;
+    refs.image.forEach((a, i) =>
+      content.push({ type: "image_url", image_url: { url: url(a) }, role: imageRoles ? imageRoles[i] : "reference_image" }),
+    );
+    for (const a of refs.video) content.push({ type: "video_url", video_url: { url: url(a) }, role: "reference_video" });
+    for (const a of refs.audio) content.push({ type: "audio_url", audio_url: { url: url(a) }, role: "reference_audio" });
+    const body: Record<string, unknown> = {
+      content,
+      resolution: p.resolution,
+      ratio: p.ratio,
+      duration: p.duration,
+      generate_audio: p.generate_audio,
+      watermark: false,
+    };
+    if (p.seed != null) body.seed = p.seed;
+    return { provider: "modelark", body };
+  },
+  actualCost(result, p, refs) {
+    const tokens = result?.usage?.total_tokens ?? result?.usage?.completion_tokens;
+    if (typeof tokens !== "number") return undefined;
+    const rate = SEEDANCE_RATES.modelark[p.resolution === "1080p" ? "hd" : "sd"][refs.video.length ? 1 : 0];
+    return (tokens * rate) / 1e6;
+  },
+};
+
+const seedanceFal: ModelDef = {
+  ...seedanceModelArk,
+  id: "seedance-2.5-fal",
+  label: "Seedance 2.5 · fal (fallback, ~2× price)",
+  provider: "fal",
+  refs: { image: 9, video: 3, audio: 3 },
+  note: "Same model via fal — use only if ModelArk is unavailable.",
+  estimate: seedanceEstimate("fal"),
+  actualCost: undefined,
+  build(prompt, p, refs) {
+    const common: Record<string, unknown> = {
+      prompt,
+      resolution: p.resolution,
+      aspect_ratio: p.ratio === "adaptive" ? "auto" : p.ratio,
+      duration: String(p.duration),
+      generate_audio: p.generate_audio,
+    };
+    if (p.seed != null) common.seed = p.seed;
+    if (p.image_role !== "reference") {
+      return {
+        provider: "fal",
+        endpoint: "bytedance/seedance-2.5/image-to-video",
+        input: { ...common, image_url: url(refs.image[0]), ...(refs.image[1] ? { end_image_url: url(refs.image[1]) } : {}) },
+      };
+    }
+    if (refs.image.length || refs.video.length || refs.audio.length) {
+      return {
+        provider: "fal",
+        endpoint: "bytedance/seedance-2.5/reference-to-video",
+        input: {
+          ...common,
+          ...(refs.image.length ? { image_urls: refs.image.map(url) } : {}),
+          ...(refs.video.length ? { video_urls: refs.video.map(url) } : {}),
+          ...(refs.audio.length ? { audio_urls: refs.audio.map(url) } : {}),
+        },
+      };
+    }
+    return { provider: "fal", endpoint: "bytedance/seedance-2.5/text-to-video", input: common };
+  },
+};
+
+// ---------- GPT Image 2.5 (fal; per-image price by size × quality) ----------
+
+const GPT_QUALITIES = ["low", "medium", "high", "xhigh", "max"];
+const GPT_PRICE_ROWS: Record<string, number[]> = {
+  "1024x768": [0.00402, 0.00903, 0.03612, 0.0642, 0.14445],
+  "1024x1024": [0.00588, 0.01317, 0.05268, 0.09366, 0.21072],
+  "1024x1536": [0.00474, 0.01029, 0.04116, 0.07377, 0.16464],
+  "1920x1080": [0.00441, 0.01029, 0.0396, 0.07041, 0.1584],
+  "2560x1440": [0.00615, 0.01434, 0.05529, 0.09828, 0.2211],
+  "3840x2160": [0.01113, 0.02595, 0.10008, 0.1779, 0.40026],
+};
+const GPT_SIZES: Record<string, { value: unknown; row: string }> = {
+  auto: { value: "auto", row: "1024x1024" },
+  square_hd: { value: "square_hd", row: "1024x1024" },
+  portrait_4_3: { value: "portrait_4_3", row: "1024x768" },
+  portrait_16_9: { value: "portrait_16_9", row: "1024x1536" },
+  landscape_4_3: { value: "landscape_4_3", row: "1024x768" },
+  landscape_16_9: { value: "landscape_16_9", row: "1920x1080" },
+  "portrait_2k (1440×2560)": { value: { width: 1440, height: 2560 }, row: "2560x1440" },
+  "landscape_2k (2560×1440)": { value: { width: 2560, height: 1440 }, row: "2560x1440" },
+  "portrait_4k (2160×3840)": { value: { width: 2160, height: 3840 }, row: "3840x2160" },
+  "landscape_4k (3840×2160)": { value: { width: 3840, height: 2160 }, row: "3840x2160" },
+};
+const GPT_REF_INPUT_USD = 0.01; // ≈ $8/M input image tokens per reference image
+
+function gptImage(variant: "sunburst" | "flare"): ModelDef {
+  return {
+    id: `gpt-image-2.5-${variant}`,
+    label: `GPT Image 2.5 ${variant[0].toUpperCase()}${variant.slice(1)} · fal`,
+    kind: "image",
+    provider: "fal",
+    refs: { image: 16 },
+    params: [
+      { key: "quality", label: "Quality", type: "select", options: GPT_QUALITIES, default: "high" },
+      { key: "size", label: "Size", type: "select", options: Object.keys(GPT_SIZES), default: "portrait_16_9" },
+      { key: "num_images", label: "Images", type: "number", min: 1, max: 4, default: 1 },
+      { key: "output_format", label: "Format", type: "select", options: ["png", "jpeg", "webp"], default: "png" },
+    ],
+    note: "With reference images → edit endpoint; without → text-to-image.",
+    estimate(p, refs) {
+      const row = GPT_SIZES[p.size].row;
+      const each = GPT_PRICE_ROWS[row][GPT_QUALITIES.indexOf(p.quality)];
+      const refUsd = refs.image.length * GPT_REF_INPUT_USD;
+      const usd = each * p.num_images + refUsd;
+      return {
+        usd,
+        approx: true,
+        lines: [
+          `${p.num_images} × $${each.toFixed(4)} (${p.quality}, ~${row})`,
+          ...(refs.image.length ? [`+ ${refs.image.length} ref image(s) ≈ $${refUsd.toFixed(3)}`] : []),
+        ],
+        warnings: [],
+      };
+    },
+    build(prompt, p, refs) {
+      const input: Record<string, unknown> = {
+        prompt,
+        quality: p.quality,
+        image_size: GPT_SIZES[p.size].value,
+        num_images: p.num_images,
+        output_format: p.output_format,
+      };
+      if (refs.image.length) {
+        return { provider: "fal", endpoint: `openai/gpt-image-2.5/${variant}/edit`, input: { ...input, image_urls: refs.image.map(url) } };
+      }
+      if (input.image_size === "auto") input.image_size = "portrait_16_9";
+      return { provider: "fal", endpoint: `openai/gpt-image-2.5/${variant}/text-to-image`, input };
+    },
+  };
+}
+
+// ---------- Nano Banana 2 (fal) ----------
+
+const NANO_PRICE: Record<string, number> = { "0.5K": 0.06, "1K": 0.08, "2K": 0.12, "4K": 0.16 };
+
+const nanoBanana: ModelDef = {
+  id: "nano-banana-2",
+  label: "Nano Banana 2 · fal",
+  kind: "image",
+  provider: "fal",
+  refs: { image: 14 },
+  params: [
+    { key: "resolution", label: "Resolution", type: "select", options: Object.keys(NANO_PRICE), default: "1K" },
+    {
+      key: "aspect_ratio",
+      label: "Aspect",
+      type: "select",
+      options: ["auto", "9:16", "16:9", "1:1", "4:5", "3:4", "2:3", "3:2", "4:3", "5:4", "21:9"],
+      default: "auto",
+    },
+    { key: "num_images", label: "Images", type: "number", min: 1, max: 4, default: 1 },
+    { key: "seed", label: "Seed", type: "number", default: null },
+  ],
+  estimate(p) {
+    const each = NANO_PRICE[p.resolution];
+    return { usd: each * p.num_images, approx: false, lines: [`${p.num_images} × $${each.toFixed(2)} (${p.resolution})`], warnings: [] };
+  },
+  build(prompt, p, refs) {
+    const input: Record<string, unknown> = {
+      prompt,
+      resolution: p.resolution,
+      aspect_ratio: p.aspect_ratio,
+      num_images: p.num_images,
+      output_format: "png",
+    };
+    if (p.seed != null) input.seed = p.seed;
+    if (refs.image.length) return { provider: "fal", endpoint: "fal-ai/nano-banana-2/edit", input: { ...input, image_urls: refs.image.map(url) } };
+    return { provider: "fal", endpoint: "fal-ai/nano-banana-2", input };
+  },
+};
+
+// ---------- Kling v3 Pro (fal; per second) ----------
+
+const klingV3: ModelDef = {
+  id: "kling-v3-pro",
+  label: "Kling v3 Pro · fal",
+  kind: "video",
+  provider: "fal",
+  refs: { image: 2 },
+  params: [
+    { key: "duration", label: "Seconds", type: "number", min: 3, max: 15, default: 5 },
+    { key: "aspect_ratio", label: "Aspect (text only)", type: "select", options: ["9:16", "16:9", "1:1"], default: "9:16" },
+    { key: "generate_audio", label: "Audio", type: "boolean", default: true },
+  ],
+  note: "Image 1 = start frame, Image 2 = optional end frame.",
+  estimate(p) {
+    const rate = p.generate_audio ? 0.168 : 0.112;
+    return { usd: rate * p.duration, approx: false, lines: [`${p.duration}s × $${rate}/s`], warnings: [] };
+  },
+  build(prompt, p, refs) {
+    const input: Record<string, unknown> = { prompt, duration: String(p.duration), generate_audio: p.generate_audio };
+    if (refs.image.length) {
+      return {
+        provider: "fal",
+        endpoint: "fal-ai/kling-video/v3/pro/image-to-video",
+        input: { ...input, start_image_url: url(refs.image[0]), ...(refs.image[1] ? { end_image_url: url(refs.image[1]) } : {}) },
+      };
+    }
+    return { provider: "fal", endpoint: "fal-ai/kling-video/v3/pro/text-to-video", input: { ...input, aspect_ratio: p.aspect_ratio } };
+  },
+};
+
+// ---------- Topaz video upscale (fal; per second by output resolution) ----------
+
+const topaz: ModelDef = {
+  id: "topaz-upscale",
+  label: "Topaz Video Upscale · fal",
+  kind: "video",
+  provider: "fal",
+  refs: { video: 1 },
+  params: [
+    { key: "target", label: "Target", type: "select", options: ["1080p", "4k", "2x"], default: "1080p" },
+    {
+      key: "model",
+      label: "Topaz model",
+      type: "select",
+      options: ["Proteus", "Starlight Fast 2", "Starlight Precise 2.5", "Artemis HQ", "Gaia 2", "Nyx"],
+      default: "Proteus",
+    },
+    { key: "fps60", label: "60 fps", type: "boolean", default: false },
+  ],
+  note: "Prompt is ignored. Pick a video from the library (Upscale button) or upload one.",
+  validate(_p, refs) {
+    if (refs.video.length !== 1) throw new Error("Topaz needs exactly 1 video");
+  },
+  estimate(p, refs) {
+    const v = refs.video[0];
+    const warnings: string[] = [];
+    if (!v) return { usd: 0, approx: true, lines: ["Add a video to price the upscale"], warnings };
+    const seconds = v.duration ?? 15;
+    if (v.duration == null) warnings.push("Unknown video length; assuming 15 s");
+    const shortSide = Math.min(v.width ?? 720, v.height ?? 1280);
+    const factor = topazFactor(p.target, shortSide);
+    const out = shortSide * factor;
+    let rate = out <= 720 ? 0.01 : out <= 1080 ? 0.02 : 0.08;
+    if (p.fps60) rate *= 2;
+    if (p.model === "Gaia 2") rate /= 2;
+    return {
+      usd: rate * seconds,
+      approx: v.duration == null,
+      lines: [`${seconds}s × $${rate.toFixed(3)}/s (${shortSide}p → ${Math.round(out)}p, ×${factor.toFixed(2)})`],
+      warnings,
+    };
+  },
+  build(_prompt, p, refs) {
+    const v = refs.video[0];
+    const shortSide = Math.min(v.width ?? 720, v.height ?? 1280);
+    const input: Record<string, unknown> = {
+      video_url: url(v),
+      model: p.model,
+      upscale_factor: Math.round(topazFactor(p.target, shortSide) * 100) / 100,
+      H264_output: true,
+    };
+    if (p.fps60) input.target_fps = 60;
+    return { provider: "fal", endpoint: "fal-ai/topaz/upscale/video", input };
+  },
+};
+
+function topazFactor(target: string, shortSide: number) {
+  if (target === "2x") return 2;
+  return Math.max(1, (target === "4k" ? 2160 : 1080) / shortSide);
+}
+
+export const MODELS: ModelDef[] = [seedanceModelArk, seedanceFal, gptImage("sunburst"), gptImage("flare"), nanoBanana, klingV3, topaz];
+
+export function getModel(id: string) {
+  const m = MODELS.find((x) => x.id === id);
+  if (!m) throw new Error(`Unknown model: ${id}`);
+  return m;
+}
+
+/** Fills defaults, coerces types and enforces option/range limits. */
+export function normalizeParams(model: ModelDef, raw: Params = {}): Params {
+  const out: Params = {};
+  for (const spec of model.params) {
+    let v = raw[spec.key];
+    if (v === undefined || v === "") v = spec.default;
+    if (v === null) {
+      out[spec.key] = null;
+      continue;
+    }
+    if (spec.type === "number") {
+      v = Number(v);
+      if (!Number.isFinite(v)) throw new Error(`${spec.label} must be a number`);
+      v = Math.round(v);
+      if (spec.min != null && v < spec.min) throw new Error(`${spec.label} must be ≥ ${spec.min}`);
+      if (spec.max != null && v > spec.max) throw new Error(`${spec.label} must be ≤ ${spec.max}`);
+    } else if (spec.type === "boolean") {
+      v = v === true || v === "true";
+    } else if (spec.options && !spec.options.includes(v)) {
+      throw new Error(`${spec.label}: "${v}" is not one of ${spec.options.join(", ")}`);
+    }
+    out[spec.key] = v;
+  }
+  return out;
+}
+
+export function checkRefs(model: ModelDef, refs: Refs) {
+  for (const kind of ["image", "video", "audio"] as const) {
+    const max = model.refs[kind] ?? 0;
+    if (refs[kind].length > max) {
+      throw new Error(max ? `${model.label} accepts up to ${max} ${kind} reference(s)` : `${model.label} does not take ${kind} references`);
+    }
+  }
+}

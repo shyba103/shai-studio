@@ -1,0 +1,362 @@
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const usd = (n) => `$${(n ?? 0).toFixed(n < 1 ? 3 : 2)}`;
+const CONFIRM_ABOVE_USD = 20;
+
+const state = { models: [], model: null, refs: [], values: {}, estimate: null, jobs: [], tab: "queue", budget: null };
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    ...opts,
+    headers: opts.body && !(opts.body instanceof Blob) ? { "Content-Type": "application/json", ...opts.headers } : opts.headers,
+    body: opts.body && !(opts.body instanceof Blob) && typeof opts.body !== "string" ? JSON.stringify(opts.body) : opts.body,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+// ---------------- top bar ----------------
+
+function renderBudget(b) {
+  state.budget = b;
+  const cap = b.cap;
+  $("#spendText").innerHTML = cap == null
+    ? `${b.month}: <b>${usd(b.spent)}</b> spent · <span class="warn" style="color:var(--warn)">no cap set</span>`
+    : `${b.month}: <b>${usd(b.spent)}</b> of ${usd(cap)} cap`;
+  const pct = cap ? Math.min(100, (b.spent / cap) * 100) : 0;
+  $("#spendBar").style.width = `${pct}%`;
+  $("#spendBar").style.background = pct > 90 ? "var(--bad)" : pct > 70 ? "var(--warn)" : "var(--good)";
+}
+
+$("#capBtn").onclick = async () => {
+  const v = prompt("Monthly spending cap in USD (hard limit — generation stops when reached):", state.budget?.cap ?? 500);
+  if (v == null) return;
+  try {
+    renderBudget(await api("/api/settings", { method: "POST", body: { monthly_cap_usd: Number(v) } }));
+    refreshEstimate();
+  } catch (e) { alert(e.message); }
+};
+
+// ---------------- create form ----------------
+
+function selectModel(id, keep = {}) {
+  state.model = state.models.find((m) => m.id === id) || state.models[0];
+  $("#model").value = state.model.id;
+  $("#modelNote").textContent = state.model.note || "";
+  const r = state.model.refs;
+  $("#refLimits").textContent = ["image", "video", "audio"].filter((k) => r[k]).map((k) => `${k} ≤${r[k]}`).join(" · ") || "none";
+  state.values = {};
+  for (const p of state.model.params) state.values[p.key] = keep[p.key] !== undefined ? keep[p.key] : p.default;
+  renderParams();
+  renderRefs();
+  refreshEstimate();
+}
+
+function renderParams() {
+  const box = $("#params");
+  box.innerHTML = "";
+  for (const p of state.model.params) {
+    const wrap = document.createElement("label");
+    wrap.className = "field";
+    wrap.innerHTML = `<span>${esc(p.label)}</span>`;
+    let input;
+    if (p.type === "select") {
+      input = document.createElement("select");
+      for (const o of p.options) input.add(new Option(o, o));
+      input.value = state.values[p.key];
+      input.onchange = () => { state.values[p.key] = input.value; refreshEstimate(); };
+    } else if (p.type === "boolean") {
+      input = document.createElement("select");
+      input.add(new Option("on", "true"));
+      input.add(new Option("off", "false"));
+      input.value = String(state.values[p.key]);
+      input.onchange = () => { state.values[p.key] = input.value === "true"; refreshEstimate(); };
+    } else {
+      input = document.createElement("input");
+      input.type = "number";
+      if (p.min != null) input.min = p.min;
+      if (p.max != null) input.max = p.max;
+      input.placeholder = p.default == null ? "random" : "";
+      input.value = state.values[p.key] ?? "";
+      input.oninput = () => { state.values[p.key] = input.value === "" ? null : Number(input.value); refreshEstimate(); };
+    }
+    wrap.append(input);
+    box.append(wrap);
+    if (p.help) box.insertAdjacentHTML("beforeend", `<div class="help">${esc(p.label)}: ${esc(p.help)}</div>`);
+  }
+}
+
+function refLabels() {
+  const n = { image: 0, video: 0, audio: 0 };
+  return state.refs.map((a) => `${a.kind[0].toUpperCase()}${a.kind.slice(1)} ${++n[a.kind]}`);
+}
+
+function renderRefs() {
+  const labels = refLabels();
+  $("#refs").innerHTML = state.refs.map((a, i) => {
+    const thumb = a.uploading ? `<div class="thumb">…</div>`
+      : a.kind === "image" ? `<img class="thumb" src="${a.url}">`
+      : a.kind === "video" ? `<video class="thumb" src="${a.url}#t=0.1" muted preload="metadata"></video>`
+      : `<div class="thumb">♪</div>`;
+    const info = a.duration ? ` · ${a.duration.toFixed(1)}s` : "";
+    return `<div class="ref ${a.uploading ? "uploading" : ""}">${thumb}<span class="tag">@${labels[i]}</span>
+      <button class="x" data-i="${i}" title="Remove">×</button><div class="name" title="${esc(a.name)}">${esc(a.name)}${info}</div></div>`;
+  }).join("");
+  $("#refs").querySelectorAll(".x").forEach((b) => (b.onclick = () => { state.refs.splice(Number(b.dataset.i), 1); renderRefs(); refreshEstimate(); }));
+}
+
+async function addFiles(files) {
+  for (const f of files) {
+    const placeholder = { uploading: true, name: f.name, kind: (f.type.split("/")[0] || "image") };
+    state.refs.push(placeholder);
+    renderRefs();
+    try {
+      const asset = await api("/api/assets", { method: "POST", body: f, headers: { "Content-Type": f.type || "application/octet-stream", "X-Filename": encodeURIComponent(f.name) } });
+      state.refs[state.refs.indexOf(placeholder)] = asset;
+    } catch (e) {
+      state.refs.splice(state.refs.indexOf(placeholder), 1);
+      showError(e.message);
+    }
+    renderRefs();
+  }
+  refreshEstimate();
+}
+
+const drop = $("#drop");
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); addFiles([...e.dataTransfer.files]); };
+$("#fileInput").onchange = (e) => { addFiles([...e.target.files]); e.target.value = ""; };
+document.addEventListener("paste", (e) => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (files.length) addFiles(files);
+});
+
+function request() {
+  const text = $("#prompt").value;
+  return {
+    model: state.model.id,
+    params: state.values,
+    refs: state.refs.filter((a) => !a.uploading).map((a) => a.id),
+    prompts: $("#shotList").checked ? text.split("\n") : [text],
+    count: Number($("#count").value) || 1,
+    vary_seed: $("#varySeed").checked,
+  };
+}
+
+let estTimer;
+function refreshEstimate() {
+  clearTimeout(estTimer);
+  estTimer = setTimeout(async () => {
+    showError("");
+    try {
+      const est = await api("/api/estimate", { method: "POST", body: request() });
+      state.estimate = est;
+      renderBudget(est.budget);
+      const b = est.budget;
+      const over = b.cap != null && b.spent + est.total > b.cap;
+      $("#cost").innerHTML = `
+        <div class="total">${est.perJob.approx ? "~" : ""}${usd(est.total)}</div>
+        <div>${est.jobs} job${est.jobs > 1 ? "s" : ""} × ${usd(est.perJob.usd)}</div>
+        ${est.perJob.lines.map((l) => `<div>${esc(l)}</div>`).join("")}
+        ${est.perJob.warnings.map((w) => `<div class="warn">⚠ ${esc(w)}</div>`).join("")}
+        ${b.cap == null ? `<div class="over">Set a monthly cap first (top bar → Cap)</div>` : ""}
+        ${over ? `<div class="over">Exceeds the monthly cap (${usd(b.remaining)} left)</div>` : ""}`;
+      $("#go").disabled = b.cap == null || over || state.refs.some((a) => a.uploading);
+      $("#go").textContent = `Generate ${est.jobs > 1 ? `${est.jobs} · ` : "· "}${est.perJob.approx ? "~" : ""}${usd(est.total)}`;
+    } catch (e) {
+      state.estimate = null;
+      $("#cost").innerHTML = `<div class="over">${esc(e.message)}</div>`;
+      $("#go").disabled = true;
+      $("#go").textContent = "Generate";
+    }
+  }, 200);
+}
+
+["#prompt", "#count"].forEach((s) => $(s).addEventListener("input", refreshEstimate));
+["#shotList", "#varySeed"].forEach((s) => $(s).addEventListener("change", refreshEstimate));
+$("#model").onchange = () => selectModel($("#model").value);
+
+$("#go").onclick = async () => {
+  const est = state.estimate;
+  if (!est) return;
+  if (est.total >= CONFIRM_ABOVE_USD && !confirm(`This will spend about ${usd(est.total)}. Continue?`)) return;
+  $("#go").disabled = true;
+  try {
+    const out = await api("/api/jobs", { method: "POST", body: { ...request(), confirmedTotal: est.total } });
+    renderBudget(out.budget);
+    switchTab("queue");
+    await loadJobs();
+  } catch (e) {
+    showError(e.message);
+  }
+  refreshEstimate();
+};
+
+function showError(msg) {
+  $("#error").hidden = !msg;
+  $("#error").textContent = msg;
+}
+
+// ---------------- results ----------------
+
+function switchTab(tab) {
+  state.tab = tab;
+  document.querySelectorAll(".tabs > button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  for (const t of ["queue", "library", "spend"]) $(`#${t}`).hidden = t !== tab;
+  if (tab === "spend") loadSpend();
+  else renderJobs();
+}
+document.querySelectorAll(".tabs > button").forEach((b) => (b.onclick = () => switchTab(b.dataset.tab)));
+$("#filterModel").onchange = () => loadJobs();
+$("#search").oninput = () => { clearTimeout(loadJobs.t); loadJobs.t = setTimeout(loadJobs, 250); };
+
+function mediaTag(o, attrs = "") {
+  if (!o) return "";
+  return o.kind === "video" ? `<video src="${o.url}" ${attrs} muted playsinline preload="metadata"></video>`
+    : o.kind === "audio" ? `<audio src="${o.url}" controls></audio>`
+    : `<img src="${o.url}" loading="lazy">`;
+}
+
+const ACTIVE = ["queued", "submitting", "running", "downloading"];
+
+function renderJobs() {
+  const active = state.jobs.filter((j) => ACTIVE.includes(j.status)).length;
+  $("#activeCount").textContent = active || "";
+  if (state.tab === "queue") {
+    $("#queue").innerHTML = state.jobs.length ? state.jobs.map((j) => `
+      <div class="job" data-id="${j.id}">
+        <div class="media">${j.outputs[0] ? mediaTag(j.outputs[0]) : esc(j.status)}</div>
+        <div style="min-width:0">
+          <div class="prompt">${esc(j.prompt || "(no prompt)")}</div>
+          <div class="meta"><span class="status ${j.status}">${j.status}</span> · ${esc(j.model)} · ${j.cost_actual != null ? usd(j.cost_actual) : `~${usd(j.cost_estimate)}`} · ${new Date(j.created_at).toLocaleString()}</div>
+          ${j.error ? `<div class="err">${esc(j.error)}</div>` : ""}
+        </div>
+        <div>${j.status === "queued" ? `<button class="ghost cancel" data-id="${j.id}">Cancel</button>` : ""}</div>
+      </div>`).join("") : `<div class="empty">No jobs yet.</div>`;
+    $("#queue").querySelectorAll(".job").forEach((el) => (el.onclick = (e) => {
+      if (e.target.classList.contains("cancel")) return;
+      openDetail(el.dataset.id);
+    }));
+    $("#queue").querySelectorAll(".cancel").forEach((b) => (b.onclick = async () => {
+      try { await api(`/api/jobs/${b.dataset.id}/cancel`, { method: "POST" }); loadJobs(); } catch (e) { alert(e.message); }
+    }));
+  } else if (state.tab === "library") {
+    const tiles = state.jobs.filter((j) => j.status === "done").flatMap((j) => j.outputs.map((o, i) => ({ j, o, i })));
+    $("#library").innerHTML = tiles.length ? tiles.map(({ j, o }) => `
+      <div class="tile" data-id="${j.id}">${mediaTag(o, 'onmouseover="this.play()" onmouseout="this.pause()" loop')}
+        <div class="cap">${esc(j.model)} · ${esc(j.prompt.slice(0, 60))}</div></div>`).join("") : `<div class="empty">Nothing generated yet.</div>`;
+    $("#library").querySelectorAll(".tile").forEach((el) => (el.onclick = () => openDetail(el.dataset.id)));
+  }
+}
+
+async function loadJobs() {
+  const qs = new URLSearchParams({ limit: "200" });
+  if ($("#filterModel").value) qs.set("model", $("#filterModel").value);
+  if ($("#search").value) qs.set("q", $("#search").value);
+  try {
+    const data = await api(`/api/jobs?${qs}`);
+    const sig = JSON.stringify(data.jobs.map((j) => [j.id, j.status, j.error, j.outputs.length]));
+    renderBudget(data.budget);
+    if (sig !== loadJobs.sig) {
+      if (loadJobs.sig) refreshEstimate();
+      loadJobs.sig = sig;
+      state.jobs = data.jobs;
+      renderJobs();
+    }
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+async function loadSpend() {
+  const s = await api("/api/spend");
+  renderBudget(s);
+  const rows = (list, key) => list.map((r) => `<tr><td>${esc(r[key])}</td><td class="num">${r.jobs}</td><td class="num">${usd(r.total || 0)}</td></tr>`).join("");
+  $("#spend").innerHTML = `
+    <h3>This month by model</h3>
+    <table class="spend"><tr><th>Model</th><th class="num">Jobs</th><th class="num">Spend</th></tr>${rows(s.byModel, "model") || `<tr><td colspan=3 class="empty">—</td></tr>`}</table>
+    <h3>By month</h3>
+    <table class="spend"><tr><th>Month</th><th class="num">Jobs</th><th class="num">Spend</th></tr>${rows(s.byMonth, "month") || `<tr><td colspan=3 class="empty">—</td></tr>`}</table>
+    <p class="note">Spend = exact provider cost where reported (ModelArk), otherwise the pre-run estimate. Failed jobs are not counted.</p>`;
+}
+
+// ---------------- detail ----------------
+
+async function openDetail(id) {
+  const j = await api(`/api/jobs/${id}`);
+  const dlg = $("#detail");
+  const video = j.outputs.find((o) => o.kind === "video");
+  dlg.innerHTML = `
+    <div class="detail">
+      <div class="viewer">${j.outputs.map((o) => o.kind === "video" ? `<video src="${o.url}" controls autoplay loop playsinline></video>` : mediaTag(o)).join("") || `<div class="empty">${esc(j.status)}</div>`}</div>
+      <div class="side">
+        <div><span class="status ${j.status}">${j.status}</span> · <b>${esc(j.model)}</b></div>
+        <div class="meta">${j.cost_actual != null ? `Cost ${usd(j.cost_actual)} (actual)` : `Cost ~${usd(j.cost_estimate)} (estimate)`} · ${new Date(j.created_at).toLocaleString()}</div>
+        ${j.error ? `<div class="error">${esc(j.error)}</div>` : ""}
+        <pre>${esc(j.prompt || "(no prompt)")}</pre>
+        <pre>${esc(JSON.stringify(j.params, null, 1))}</pre>
+        ${j.refs.length ? `<div class="refs">${j.refs.map((a) => `<div class="ref">${a.kind === "image" ? `<img class="thumb" src="${a.url}">` : `<div class="thumb">${a.kind}</div>`}<div class="name">${esc(a.name)}</div></div>`).join("")}</div>` : ""}
+        <div class="actions">
+          <button data-act="rerun">Re-run</button>
+          <button data-act="vary">Variations</button>
+          ${j.outputs.length ? `<button data-act="ref">Use as reference</button>` : ""}
+          ${video ? `<button data-act="upscale">Upscale (Topaz)</button>` : ""}
+          <button data-act="close">Close</button>
+        </div>
+        ${j.outputs.map((o) => `<div class="path">~/Studio/library/${esc(decodeURIComponent(o.url.replace("/library/", "")))}</div>`).join("")}
+      </div>
+    </div>`;
+  dlg.querySelectorAll("[data-act]").forEach((b) => (b.onclick = () => detailAction(b.dataset.act, j).catch((e) => alert(e.message))));
+  dlg.showModal();
+}
+
+async function detailAction(act, j) {
+  const dlg = $("#detail");
+  if (act === "close") return dlg.close();
+  if (act === "rerun" || act === "vary") {
+    $("#prompt").value = j.prompt;
+    $("#shotList").checked = false;
+    state.refs = j.refs;
+    selectModel(j.model, act === "vary" ? { ...j.params, seed: null } : j.params);
+    $("#count").value = act === "vary" ? 4 : 1;
+    $("#varySeed").checked = true;
+  } else if (act === "ref" || act === "upscale") {
+    const outIndex = act === "upscale" ? j.outputs.findIndex((o) => o.kind === "video") : 0;
+    const asset = await api("/api/assets/from-job", { method: "POST", body: { jobId: j.id, index: outIndex } });
+    if (act === "upscale") {
+      state.refs = [asset];
+      selectModel("topaz-upscale");
+    } else {
+      state.refs.push(asset);
+      renderRefs();
+      refreshEstimate();
+    }
+  }
+  dlg.close();
+  $("#prompt").focus();
+}
+
+// ---------------- boot ----------------
+
+async function boot() {
+  const s = await api("/api/state");
+  state.models = s.models;
+  $("#mockBadge").hidden = !s.mock;
+  $("#keys").innerHTML = [["fal", s.keys.fal], ["ModelArk", s.keys.modelark]]
+    .map(([n, ok]) => `<span class="badge ${ok ? "ok" : "missing"}" title="${ok ? "Key loaded" : `Add key to ${esc(s.envFile)} and restart`}">${n} ${ok ? "✓" : "✗"}</span>`).join("");
+  for (const m of s.models) {
+    $("#model").add(new Option(`${m.kind === "video" ? "🎬" : "🖼"} ${m.label}`, m.id));
+    $("#filterModel").add(new Option(m.label, m.id));
+  }
+  renderBudget(s.budget);
+  selectModel(s.models[0].id);
+  await loadJobs();
+  const loop = async () => {
+    await loadJobs();
+    setTimeout(loop, state.jobs.some((j) => ACTIVE.includes(j.status)) ? 2000 : 8000);
+  };
+  setTimeout(loop, 2000);
+}
+boot();

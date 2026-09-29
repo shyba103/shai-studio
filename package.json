@@ -1,0 +1,16 @@
+{
+  "name": "studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Personal local AI image/video generation studio (direct provider APIs).",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server/main.ts",
+    "dev": "node --watch server/main.ts",
+    "mock": "STUDIO_MOCK=1 node server/main.ts",
+    "test": "node --test \"test/**/*.test.ts\""
+  }
+}
