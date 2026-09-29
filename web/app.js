@@ -8,7 +8,7 @@ const state = { models: [], model: null, refs: [], values: {}, estimate: null, j
 async function api(path, opts = {}) {
   const res = await fetch(path, {
     ...opts,
-    headers: opts.body && !(opts.body instanceof Blob) ? { "Content-Type": "application/json", ...opts.headers } : opts.headers,
+    headers: { "X-Studio": "1", ...(opts.body && !(opts.body instanceof Blob) ? { "Content-Type": "application/json" } : {}), ...opts.headers },
     body: opts.body && !(opts.body instanceof Blob) && typeof opts.body !== "string" ? JSON.stringify(opts.body) : opts.body,
   });
   const data = await res.json().catch(() => ({}));

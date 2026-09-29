@@ -51,7 +51,7 @@ function sendFile(res: http.ServerResponse, file: string, req: http.IncomingMess
 
 const publicAsset = (a: AssetRow) => ({
   id: a.id, kind: a.kind, name: a.name, mime: a.mime, bytes: a.bytes, width: a.width, height: a.height, duration: a.duration,
-  url: `/api/assets/${a.id}/file`,
+  url: `/assets/${a.id}`,
 });
 
 const publicJob = (j: JobRow) => ({
@@ -102,7 +102,18 @@ route("POST", /^\/api\/assets\/from-job$/, async (req) => {
   return publicAsset(registerAsset(file, path.basename(file), mimeFor(file), true));
 });
 
-route("GET", /^\/api\/assets\/([\w-]+)\/file$/, (req, res, [id]) => {
+// Local file path → reference asset (used by the MCP server). The file is copied, never moved.
+route("POST", /^\/api\/assets\/from-path$/, async (req) => {
+  const { path: src } = await readJsonBody(req);
+  if (typeof src !== "string" || !path.isAbsolute(src) || !fs.existsSync(src) || !fs.statSync(src).isFile()) {
+    throw new HttpError(400, "path must be an absolute path to an existing file");
+  }
+  const tmp = path.join(paths.uploads, `.tmp-${crypto.randomUUID()}`);
+  fs.copyFileSync(src, tmp);
+  return publicAsset(registerAsset(tmp, path.basename(src), mimeFor(src)));
+});
+
+route("GET", /^\/assets\/([\w-]+)$/, (req, res, [id]) => {
   const a = getAsset(id);
   if (!a) throw new HttpError(404, "Not found");
   sendFile(res, a.path, req);
@@ -160,6 +171,11 @@ route("GET", /^\/(.*)$/, (req, res, [rel]) => {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", "http://localhost");
   try {
+    // Only this machine may drive the API: reject DNS-rebinding Hosts, and require a custom header on
+    // every API call so other websites open in the browser cannot trigger (paid) requests cross-origin.
+    const host = String(req.headers.host || "").replace(/:\d+$/, "");
+    if (!["localhost", "127.0.0.1", "[::1]"].includes(host)) throw new HttpError(403, "Forbidden host");
+    if (url.pathname.startsWith("/api/") && req.headers["x-studio"] !== "1") throw new HttpError(403, "Missing X-Studio header");
     for (const r of routes) {
       if (r.method !== req.method) continue;
       const m = url.pathname.match(r.pattern);

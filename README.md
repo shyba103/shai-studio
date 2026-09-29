@@ -28,13 +28,19 @@ On first run the app creates `~/Studio/` with:
 
 Prices live in `server/models.ts` (`PRICES_VERIFIED`). ModelArk jobs also record the exact cost from returned token usage.
 
+## Claude (MCP)
+
+`server/mcp.ts` is a zero-dependency MCP server (registered in `.mcp.json`) that talks to the running app:
+`list_models`, `upload_reference`, `estimate`, `generate`, `list_jobs`, `get_job`, `cancel_job`, `spend`.
+`generate` needs `confirmed_total_usd`, so Claude has to show the price and get an OK first; the cap still applies.
+
 ## Money safety
 
 - Monthly cap (top bar → Cap) is enforced server-side; nothing runs until a cap is set.
 - `POST /api/jobs` requires `confirmedTotal` ≥ the server's own estimate, so a job is only created for a price the owner saw.
 - Queued jobs can be cancelled; once submitted to a provider they are paid.
 - A job interrupted mid-submit is marked failed rather than resubmitted, to avoid double charges.
-- The server binds to `127.0.0.1` only.
+- The server binds to `127.0.0.1` only, rejects non-localhost `Host` headers, and requires an `X-Studio: 1` header on `/api/*`, so other websites open in the browser cannot trigger requests.
 
 ## Layout
 
@@ -45,5 +51,6 @@ server/providers.ts  fal / ModelArk / mock clients
 server/jobs.ts       planning, cap check, queue worker
 server/library.ts    downloads into ~/Studio/library, asset registry
 server/budget.ts     spend + cap
+server/mcp.ts        MCP server for Claude
 web/                 UI (vanilla JS)
 ```
