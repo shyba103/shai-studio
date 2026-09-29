@@ -395,7 +395,8 @@ function topazFactor(target: string, shortSide: number) {
   return Math.max(1, (target === "4k" ? 2160 : 1080) / shortSide);
 }
 
-export const MODELS: ModelDef[] = [seedanceModelArk, seedanceFal, gptImage("sunburst"), gptImage("flare"), nanoBanana, klingV3, topaz];
+// Order = menu order. GPT Image is the owner's preferred image model.
+export const MODELS: ModelDef[] = [seedanceModelArk, gptImage("sunburst"), gptImage("flare"), nanoBanana, klingV3, topaz, seedanceFal];
 
 export function getModel(id: string) {
   const m = MODELS.find((x) => x.id === id);

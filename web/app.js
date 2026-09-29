@@ -43,6 +43,7 @@ $("#capBtn").onclick = async () => {
 function selectModel(id, keep = {}) {
   state.model = state.models.find((m) => m.id === id) || state.models[0];
   $("#model").value = state.model.id;
+  try { localStorage.setItem("studio.model", state.model.id); } catch {}
   $("#modelNote").textContent = state.model.note || "";
   const r = state.model.refs;
   $("#refLimits").textContent = ["image", "video", "audio"].filter((k) => r[k]).map((k) => `${k} ≤${r[k]}`).join(" · ") || "none";
@@ -351,7 +352,9 @@ async function boot() {
     $("#filterModel").add(new Option(m.label, m.id));
   }
   renderBudget(s.budget);
-  selectModel(s.models[0].id);
+  let last = null;
+  try { last = localStorage.getItem("studio.model"); } catch {}
+  selectModel(last || s.models[0].id);
   await loadJobs();
   const loop = async () => {
     await loadJobs();
