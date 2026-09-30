@@ -2,7 +2,7 @@ import type { AssetRow } from "./db.ts";
 
 // Prices verified 2026-09-29 against provider pricing pages. Estimates are shown before every run;
 // ModelArk jobs also record the exact cost from the returned token usage.
-export const PRICES_VERIFIED = "2026-09-29";
+export const PRICES_VERIFIED = "2026-09-30";
 
 export type ParamSpec = {
   key: string;
@@ -44,12 +44,13 @@ const url = (a: AssetRow) => {
   return a.remote_url;
 };
 
-// ---------- Seedance 2.5 (token-billed: tokens = W × H × 24fps × seconds / 1024) ----------
+// ---------- Seedance 2.5 (token-billed: tokens = W × H × frames / 1024, frames = 24 × seconds + 1) ----------
+// Verified 2026-09-30 against a real job: 1080×1920, 5 s → 121 frames → 245,025 tokens.
 
 const SEEDANCE_DIMS: Record<string, Record<string, [number, number]>> = {
   "480p": { "16:9": [864, 480], "9:16": [480, 864], "1:1": [640, 640], "4:3": [736, 544], "3:4": [544, 736], "21:9": [1120, 480] },
   "720p": { "16:9": [1248, 704], "9:16": [704, 1248], "1:1": [960, 960], "4:3": [1120, 832], "3:4": [832, 1120], "21:9": [1504, 640] },
-  "1080p": { "16:9": [1920, 1088], "9:16": [1088, 1920], "1:1": [1440, 1440], "4:3": [1664, 1248], "3:4": [1248, 1664], "21:9": [2176, 928] },
+  "1080p": { "16:9": [1920, 1080], "9:16": [1080, 1920], "1:1": [1440, 1440], "4:3": [1664, 1248], "3:4": [1248, 1664], "21:9": [2176, 928] },
 };
 
 // USD per million tokens. ModelArk: 480p/720p 10.70 (6.40 with video input); 1080p 11.70 (7.00 with video input).
@@ -86,13 +87,14 @@ function seedanceTokens(p: Params, refs: Refs) {
   const ratio = p.ratio === "adaptive" ? "16:9" : p.ratio;
   const [w, h] = SEEDANCE_DIMS[p.resolution][ratio];
   const perSecond = (w * h * 24) / 1024;
+  const perFrame = (w * h) / 1024;
   const warnings: string[] = [];
   let inputSeconds = 0;
   for (const v of refs.video) {
     if (v.duration == null) warnings.push(`Unknown length for ${v.name}; assuming 15 s of input video`);
     inputSeconds += v.duration ?? 15;
   }
-  return { w, h, perSecond, outputTokens: perSecond * p.duration, inputTokens: perSecond * inputSeconds, inputSeconds, warnings };
+  return { w, h, perSecond, outputTokens: perFrame * (24 * p.duration + 1), inputTokens: perSecond * inputSeconds, inputSeconds, warnings };
 }
 
 function seedanceEstimate(provider: "modelark" | "fal") {

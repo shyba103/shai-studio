@@ -14,27 +14,27 @@ test("Seedance 2.5 ModelArk 1080p 9:16 costs $11.70 per M tokens", () => {
   const m = getModel("seedance-2.5");
   const p = normalizeParams(m, {});
   assert.equal(p.resolution, "1080p");
-  // 1088 × 1920 × 24 / 1024 = 48,960 tokens/s × 5 s × $11.70/M
-  close(m.estimate(p, refs()).usd, 2.864);
+  // Real job: 1080 × 1920 × 121 frames / 1024 = 245,025 tokens × $11.70/M
+  close(m.estimate(p, refs()).usd, (245025 * 11.7) / 1e6);
 });
 
-test("Seedance 720p matches the ModelArk pricing table (1248×704, 102,960 tokens per 5 s)", () => {
+test("Seedance 720p uses 1248×704 frames", () => {
   const m = getModel("seedance-2.5");
   const est = m.estimate(normalizeParams(m, { resolution: "720p", ratio: "16:9", duration: 5 }), refs());
-  close(est.usd, (102960 * 10.7) / 1e6);
+  close(est.usd, ((1248 * 704 * 121) / 1024 * 10.7) / 1e6);
 });
 
 test("Seedance with a reference video bills input seconds at the video rate", () => {
   const m = getModel("seedance-2.5");
   const p = normalizeParams(m, { duration: 5 });
   const est = m.estimate(p, refs({ video: [asset("video", { duration: 10 })] }));
-  close(est.usd, (48960 * 15 * 7.0) / 1e6);
+  close(est.usd, (((1080 * 1920 * 121) / 1024 + 48600 * 10) * 7.0) / 1e6);
 });
 
 test("ModelArk actual cost comes from token usage", () => {
   const m = getModel("seedance-2.5");
   const p = normalizeParams(m, {});
-  close(m.actualCost!({ usage: { completion_tokens: 244800 } }, p, refs())!, 2.864);
+  close(m.actualCost!({ usage: { completion_tokens: 245025 } }, p, refs())!, 2.8668);
 });
 
 test("ModelArk request uses omni reference roles", () => {

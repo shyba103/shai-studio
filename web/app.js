@@ -215,7 +215,8 @@ $("#search").oninput = () => { clearTimeout(loadJobs.t); loadJobs.t = setTimeout
 
 function mediaTag(o, attrs = "") {
   if (!o) return "";
-  return o.kind === "video" ? `<video src="${o.url}" ${attrs} muted playsinline preload="metadata"></video>`
+  // #t=0.5 makes the browser show a real frame instead of the (often black) first frame.
+  return o.kind === "video" ? `<video src="${o.url}#t=0.5" ${attrs} muted playsinline preload="metadata"></video>`
     : o.kind === "audio" ? `<audio src="${o.url}" controls></audio>`
     : `<img src="${o.url}" loading="lazy">`;
 }
