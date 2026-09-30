@@ -39,6 +39,15 @@ const jobRequest = {
   },
 };
 
+// Owner preference: images requested from chat default to 2K (explicit params still win).
+const CHAT_DEFAULTS: Record<string, Record<string, unknown>> = {
+  "gpt-image-2.5-sunburst": { size: "portrait_2k (1440×2560)" },
+  "gpt-image-2.5-flare": { size: "portrait_2k (1440×2560)" },
+  "nano-banana-2": { resolution: "2K" },
+};
+const withChatDefaults = (req: any) =>
+  req?.draft_of ? req : { ...req, params: { ...(CHAT_DEFAULTS[req?.model] ?? {}), ...(req?.params ?? {}) } };
+
 let libraryDir = "";
 const withPaths = (job: any) => ({
   ...job,
@@ -63,7 +72,7 @@ const tools: Record<string, { description: string; inputSchema: any; run: (a: an
   estimate: {
     description: "Price a request without running it. Free. Always call this and show the user the total before generate.",
     inputSchema: { type: "object", properties: jobRequest },
-    run: (a) => api("/api/estimate", a),
+    run: (a) => api("/api/estimate", withChatDefaults(a)),
   },
   generate: {
     description:
@@ -75,7 +84,7 @@ const tools: Record<string, { description: string; inputSchema: any; run: (a: an
       required: ["confirmed_total_usd"],
     },
     run: async ({ confirmed_total_usd, ...req }) => {
-      const out = await api("/api/jobs", { ...req, confirmedTotal: confirmed_total_usd });
+      const out = await api("/api/jobs", { ...withChatDefaults(req), confirmedTotal: confirmed_total_usd });
       return { jobs: out.jobs.map((j: any) => ({ id: j.id, status: j.status, prompt: j.prompt, cost_estimate: j.cost_estimate })), budget: out.budget };
     },
   },
@@ -138,7 +147,7 @@ async function handle(msg: any) {
         capabilities: { tools: {} },
         serverInfo: { name: "shai-studio", version: "0.2.0" },
         instructions:
-          "Shai Studio — Shai's local image/video generation studio. Always run `estimate` and get explicit user approval of the price before `generate`. Outputs are saved under ~/Studio/library with a copy in ~/Downloads.",
+          "Shai Studio — Shai's local image/video generation studio. Always run `estimate` and get explicit user approval of the price before `generate`. Outputs are saved under ~/Studio/library with a copy in ~/Downloads. Images default to 2K (portrait) unless the user asks otherwise.",
       });
     case "ping":
       return reply({});
