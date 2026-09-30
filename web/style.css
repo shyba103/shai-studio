@@ -101,9 +101,20 @@ dialog::backdrop { background: rgba(0,0,0,.7); }
 .detail .side { padding: 16px; overflow: auto; max-height: 92vh; display: flex; flex-direction: column; gap: 10px; }
 .detail pre { white-space: pre-wrap; background: var(--panel2); border-radius: 6px; padding: 8px; margin: 0; font-size: 12px; }
 .detail .actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.detail .actions button { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+.detail .actions button, .detail .actions .btn { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; color: var(--text); text-decoration: none; font-size: 13px; }
 .detail .path { font-size: 11px; color: var(--muted); word-break: break-all; }
 
 table.spend { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
 table.spend td, table.spend th { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; }
 table.spend td.num, table.spend th.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Phones / narrow windows: stack the form above the results. */
+@media (max-width: 900px) {
+  .layout { grid-template-columns: 1fr; padding: 10px; }
+  .create { position: static; max-height: none; }
+  .topbar { flex-wrap: wrap; gap: 10px; }
+  .bar { width: 100px; }
+  .filters { display: none; }
+  .detail { grid-template-columns: 1fr; }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+}

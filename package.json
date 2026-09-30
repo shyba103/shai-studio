@@ -1,8 +1,8 @@
 {
-  "name": "studio",
+  "name": "shai-studio",
   "version": "0.1.0",
   "private": true,
-  "description": "Personal local AI image/video generation studio (direct provider APIs).",
+  "description": "Shai Studio — personal local AI image/video generation studio (direct provider APIs).",
   "type": "module",
   "engines": {
     "node": ">=24"

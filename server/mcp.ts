@@ -15,7 +15,7 @@ async function api(route: string, body?: unknown) {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new Error(`Studio app is not running at ${BASE}. Start it with \`npm start\` in the studio folder.`);
+    throw new Error(`Shai Studio is not running at ${BASE}. Start it with \`npm start\` in ~/Projects/studio.`);
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
@@ -33,6 +33,10 @@ const jobRequest = {
   refs: { type: "array", items: { type: "string" }, description: "Asset ids from upload_reference, in @Image/@Video/@Audio order" },
   count: { type: "number", description: "Variations per prompt (default 1, max 20)" },
   vary_seed: { type: "boolean", description: "Random seed for each variation after the first" },
+  draft_of: {
+    type: "string",
+    description: "Job id of a finished Seedance draft (params.draft = true): renders the same take in 1080p. Other fields are ignored.",
+  },
 };
 
 let libraryDir = "";
@@ -58,7 +62,7 @@ const tools: Record<string, { description: string; inputSchema: any; run: (a: an
   },
   estimate: {
     description: "Price a request without running it. Free. Always call this and show the user the total before generate.",
-    inputSchema: { type: "object", properties: jobRequest, required: ["model", "prompts"] },
+    inputSchema: { type: "object", properties: jobRequest },
     run: (a) => api("/api/estimate", a),
   },
   generate: {
@@ -68,7 +72,7 @@ const tools: Record<string, { description: string; inputSchema: any; run: (a: an
     inputSchema: {
       type: "object",
       properties: { ...jobRequest, confirmed_total_usd: { type: "number" } },
-      required: ["model", "prompts", "confirmed_total_usd"],
+      required: ["confirmed_total_usd"],
     },
     run: async ({ confirmed_total_usd, ...req }) => {
       const out = await api("/api/jobs", { ...req, confirmedTotal: confirmed_total_usd });
@@ -132,9 +136,9 @@ async function handle(msg: any) {
       return reply({
         protocolVersion: params?.protocolVersion ?? "2025-06-18",
         capabilities: { tools: {} },
-        serverInfo: { name: "studio", version: "0.1.0" },
+        serverInfo: { name: "shai-studio", version: "0.2.0" },
         instructions:
-          "Shai's local generation studio. Always run `estimate` and get explicit user approval of the price before `generate`. Outputs are saved under ~/Studio/library.",
+          "Shai Studio — Shai's local image/video generation studio. Always run `estimate` and get explicit user approval of the price before `generate`. Outputs are saved under ~/Studio/library with a copy in ~/Downloads.",
       });
     case "ping":
       return reply({});

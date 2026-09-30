@@ -72,7 +72,15 @@ function renderParams() {
       input.add(new Option("on", "true"));
       input.add(new Option("off", "false"));
       input.value = String(state.values[p.key]);
-      input.onchange = () => { state.values[p.key] = input.value === "true"; refreshEstimate(); };
+      input.onchange = () => {
+        state.values[p.key] = input.value === "true";
+        // Drafts are always 480p.
+        if (p.key === "draft" && state.values.draft && "resolution" in state.values) {
+          state.values.resolution = "480p";
+          return renderParams(), refreshEstimate();
+        }
+        refreshEstimate();
+      };
     } else {
       input = document.createElement("input");
       input.type = "number";
@@ -232,7 +240,7 @@ function renderJobs() {
         <div class="media">${j.outputs[0] ? mediaTag(j.outputs[0]) : esc(j.status)}</div>
         <div style="min-width:0">
           <div class="prompt">${esc(j.prompt || "(no prompt)")}</div>
-          <div class="meta"><span class="status ${j.status}">${j.status}</span> · ${esc(j.model)} · ${j.cost_actual != null ? usd(j.cost_actual) : `~${usd(j.cost_estimate)}`} · ${new Date(j.created_at).toLocaleString()}</div>
+          <div class="meta"><span class="status ${j.status}">${j.status}</span>${j.params.draft ? ` · <b>draft</b>` : ""} · ${esc(j.model)} · ${j.cost_actual != null ? usd(j.cost_actual) : `~${usd(j.cost_estimate)}`} · ${new Date(j.created_at).toLocaleString()}</div>
           ${j.error ? `<div class="err">${esc(j.error)}</div>` : ""}
         </div>
         <div>${j.status === "queued" ? `<button class="ghost cancel" data-id="${j.id}">Cancel</button>` : ""}</div>
@@ -304,7 +312,9 @@ async function openDetail(id) {
           <button data-act="rerun">Re-run</button>
           <button data-act="vary">Variations</button>
           ${j.outputs.length ? `<button data-act="ref">Use as reference</button>` : ""}
+          ${isDraft(j) ? `<button data-act="final">Final 1080p (same take)</button>` : ""}
           ${video ? `<button data-act="upscale">Upscale (Topaz)</button>` : ""}
+          ${j.outputs.map((o, i) => `<a class="btn" href="${o.url}" download>Download${j.outputs.length > 1 ? ` ${i + 1}` : ""}</a>`).join("")}
           <button data-act="close">Close</button>
         </div>
         ${j.outputs.map((o) => `<div class="path">~/Studio/library/${esc(decodeURIComponent(o.url.replace("/library/", "")))}</div>`).join("")}
@@ -314,9 +324,19 @@ async function openDetail(id) {
   dlg.showModal();
 }
 
+const isDraft = (j) => j.model === "seedance-2.5" && j.params.draft && j.status === "done";
+
 async function detailAction(act, j) {
   const dlg = $("#detail");
   if (act === "close") return dlg.close();
+  if (act === "final") {
+    const est = await api("/api/estimate", { method: "POST", body: { draft_of: j.id } });
+    if (!confirm(`Render this take in native 1080p for ${usd(est.total)}?`)) return;
+    await api("/api/jobs", { method: "POST", body: { draft_of: j.id, confirmedTotal: est.total } });
+    dlg.close();
+    switchTab("queue");
+    return loadJobs();
+  }
   if (act === "rerun" || act === "vary") {
     $("#prompt").value = j.prompt;
     $("#shotList").checked = false;

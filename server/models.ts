@@ -76,7 +76,15 @@ const seedanceParams: ParamSpec[] = [
   { key: "seed", label: "Seed", type: "number", default: null, help: "empty = random" },
 ];
 
+// Draft mode (ModelArk only): a 480p preview billed like any 480p video; "Final 1080p" later re-renders the
+// same take from the draft task id (valid 7 days), billed at 1080p.
+const seedanceArkParams: ParamSpec[] = [
+  ...seedanceParams,
+  { key: "draft", label: "Draft (480p preview)", type: "boolean", default: false, help: "cheap 480p preview; then Final 1080p renders the same take" },
+];
+
 function seedanceValidate(p: Params, refs: Refs) {
+  if (p.draft && p.resolution !== "480p") throw new Error("Draft previews are always 480p — set Resolution to 480p");
   if (p.image_role === "first_frame" && refs.image.length !== 1) throw new Error("first_frame needs exactly 1 image");
   if (p.image_role === "first_last" && refs.image.length !== 2) throw new Error("first_last needs exactly 2 images (first, last)");
   if (p.image_role !== "reference" && (refs.video.length || refs.audio.length))
@@ -121,11 +129,15 @@ const seedanceModelArk: ModelDef = {
   kind: "video",
   provider: "modelark",
   refs: { image: 30, video: 10, audio: 10 },
-  params: seedanceParams,
+  params: seedanceArkParams,
   note: "Cheapest route, native 1080p (10-bit HEVC). Refer to refs in the prompt as @Image 1, @Video 1, @Audio 1.",
   validate: seedanceValidate,
   estimate: seedanceEstimate("modelark"),
   build(prompt, p, refs) {
+    if (p.draft_task_id) {
+      // Final render of a draft: the model reuses prompt, references, ratio and duration from the draft.
+      return { provider: "modelark", body: { content: [{ type: "draft_task", draft_task: { id: p.draft_task_id } }], resolution: p.resolution, watermark: false } };
+    }
     const content: Record<string, unknown>[] = [{ type: "text", text: prompt }];
     const imageRoles =
       p.image_role === "first_frame" ? ["first_frame"] : p.image_role === "first_last" ? ["first_frame", "last_frame"] : null;
@@ -143,6 +155,7 @@ const seedanceModelArk: ModelDef = {
       watermark: false,
     };
     if (p.seed != null) body.seed = p.seed;
+    if (p.draft) body.draft = true;
     return { provider: "modelark", body };
   },
   actualCost(result, p, refs) {
@@ -158,6 +171,7 @@ const seedanceFal: ModelDef = {
   id: "seedance-2.5-fal",
   label: "Seedance 2.5 · fal (fallback, ~2× price)",
   provider: "fal",
+  params: seedanceParams,
   refs: { image: 9, video: 3, audio: 3 },
   note: "Same model via fal — use only if ModelArk is unavailable.",
   estimate: seedanceEstimate("fal"),
@@ -336,6 +350,88 @@ const klingV3: ModelDef = {
   },
 };
 
+// ---------- MiniMax H3 (fal; per second by resolution) ----------
+
+// Standard fal prices (the 50% launch promo ended 2026-09-30). Turbo is half of Max.
+const MINIMAX_PRICE: Record<string, number> = { "480P": 0.05, "768P": 0.08, "1080P": 0.16 };
+
+const minimax: ModelDef = {
+  id: "minimax-h3",
+  label: "MiniMax H3 · fal",
+  kind: "video",
+  provider: "fal",
+  refs: { image: 9, video: 3, audio: 3 },
+  params: [
+    { key: "tier", label: "Tier", type: "select", options: ["max", "turbo"], default: "max", help: "turbo = half price, no reference mode" },
+    { key: "resolution", label: "Resolution", type: "select", options: ["480P", "768P", "1080P"], default: "1080P" },
+    { key: "duration", label: "Seconds", type: "number", min: 5, max: 15, default: 5 },
+    { key: "aspect_ratio", label: "Aspect", type: "select", options: ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9"], default: "9:16" },
+    {
+      key: "image_role",
+      label: "Images as",
+      type: "select",
+      options: ["first_frame", "first_last", "reference"],
+      default: "first_frame",
+      help: "first_frame / first_last animate from frames; reference = up to 9 images + 3 videos + 3 audio",
+    },
+    { key: "prompt_expansion", label: "Prompt rewrite", type: "select", options: ["balanced", "quality", "disabled"], default: "balanced" },
+    { key: "seed", label: "Seed", type: "number", default: null },
+  ],
+  note: "Generates audio natively. Frame modes use the image's aspect ratio.",
+  validate(p, refs) {
+    const hasMedia = refs.video.length + refs.audio.length > 0;
+    const mode = minimaxMode(p, refs);
+    if (mode === "reference" && p.tier === "turbo") throw new Error("Turbo has no reference mode — use tier max");
+    if (mode !== "reference" && hasMedia) throw new Error("Video/audio references need image_role = reference");
+    if (p.image_role === "first_last" && refs.image.length !== 2) throw new Error("first_last needs exactly 2 images");
+    if (p.image_role === "first_frame" && refs.image.length > 1) throw new Error("first_frame takes 1 image — use reference for more");
+  },
+  estimate(p, refs) {
+    const rate = MINIMAX_PRICE[p.resolution] / (p.tier === "turbo" ? 2 : 1);
+    const usd = rate * p.duration;
+    const reference = minimaxMode(p, refs) === "reference";
+    return {
+      usd,
+      approx: reference,
+      lines: [`${p.duration}s × $${rate.toFixed(3)}/s (${p.tier}, ${p.resolution})`],
+      warnings: reference ? ["Reference mode adds a small charge for reference tokens beyond the free 4,096"] : [],
+    };
+  },
+  build(prompt, p, refs) {
+    const base = p.tier === "turbo" ? "minimax/h3-max-turbo" : "minimax/h3-max";
+    const input: Record<string, unknown> = { prompt, resolution: p.resolution, duration: p.duration, prompt_expansion_mode: p.prompt_expansion };
+    if (p.seed != null) input.seed = p.seed;
+    const mode = minimaxMode(p, refs);
+    if (mode === "reference") {
+      return {
+        provider: "fal",
+        endpoint: `${base}/reference-to-video`,
+        input: {
+          ...input,
+          aspect_ratio: p.aspect_ratio,
+          ...(refs.image.length ? { reference_image_urls: refs.image.map(url) } : {}),
+          ...(refs.video.length ? { reference_video_urls: refs.video.map(url) } : {}),
+          ...(refs.audio.length ? { reference_audio_urls: refs.audio.map(url) } : {}),
+        },
+      };
+    }
+    if (mode === "frames") {
+      return {
+        provider: "fal",
+        endpoint: `${base}/image-to-video`,
+        input: { ...input, image_url: url(refs.image[0]), ...(refs.image[1] ? { end_image_url: url(refs.image[1]) } : {}) },
+      };
+    }
+    return { provider: "fal", endpoint: `${base}/text-to-video`, input: { ...input, aspect_ratio: p.aspect_ratio } };
+  },
+};
+
+function minimaxMode(p: Params, refs: Refs) {
+  if (p.image_role === "reference" && refs.image.length + refs.video.length + refs.audio.length > 0) return "reference";
+  if (refs.image.length) return "frames";
+  return "text";
+}
+
 // ---------- Topaz video upscale (fal; per second by output resolution) ----------
 
 const topaz: ModelDef = {
@@ -398,7 +494,7 @@ function topazFactor(target: string, shortSide: number) {
 }
 
 // Order = menu order. GPT Image is the owner's preferred image model.
-export const MODELS: ModelDef[] = [seedanceModelArk, gptImage("sunburst"), gptImage("flare"), nanoBanana, klingV3, topaz, seedanceFal];
+export const MODELS: ModelDef[] = [seedanceModelArk, gptImage("sunburst"), gptImage("flare"), minimax, klingV3, nanoBanana, topaz, seedanceFal];
 
 export function getModel(id: string) {
   const m = MODELS.find((x) => x.id === id);

@@ -201,7 +201,7 @@ startWorker();
 // Localhost only — this app spends money; it must never be reachable from the network.
 server.listen(config.port, "127.0.0.1", () => {
   const keys = keyStatus();
-  console.log(`Studio running at http://localhost:${config.port}${config.mock ? "  [MOCK MODE — no API calls, no cost]" : ""}`);
-  console.log(`Library: ${paths.library}`);
+  console.log(`Shai Studio running at http://localhost:${config.port}${config.mock ? "  [MOCK MODE — no API calls, no cost]" : ""}`);
+  console.log(`Library: ${paths.library} · copies in ${paths.downloads}`);
   console.log(`Keys (${paths.env}, picked up live): fal ${keys.fal ? "✓" : "✗ missing"} · ModelArk ${keys.modelark ? "✓" : "✗ missing"}`);
 });

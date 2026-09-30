@@ -17,7 +17,22 @@ export type JobRequest = {
   /** When set, each variation after the first gets a random seed (models that support seeds). */
   vary_seed?: boolean;
   parent_id?: string;
+  /** Render the final 1080p video of a Seedance draft job (same take). Other fields are taken from the draft. */
+  draft_of?: string;
 };
+
+const DRAFT_TTL_MS = 7 * 24 * 3600 * 1000;
+
+/** Turns a "final from draft" request into a regular request priced at 1080p with the draft's settings. */
+function expandDraft(req: JobRequest): JobRequest & { draftTaskId?: string } {
+  if (!req.draft_of) return req;
+  const draft = getJob(req.draft_of);
+  if (!draft || draft.model !== "seedance-2.5" || !JSON.parse(draft.params).draft) throw new Error("Not a Seedance draft job");
+  if (draft.status !== "done" || !draft.provider_request_id) throw new Error("The draft has not finished yet");
+  if (Date.now() - Date.parse(draft.created_at) > DRAFT_TTL_MS) throw new Error("Drafts can only be finalized within 7 days");
+  const params = { ...JSON.parse(draft.params), resolution: "1080p", draft: false };
+  return { model: draft.model, params, refs: JSON.parse(draft.refs), prompts: [draft.prompt], count: 1, parent_id: draft.id, draftTaskId: draft.provider_request_id };
+}
 
 function loadRefs(ids: string[]): Refs {
   const refs: Refs = { image: [], video: [], audio: [] };
@@ -30,14 +45,15 @@ function loadRefs(ids: string[]): Refs {
 }
 
 /** Validates the request and prices every job it would create. Never talks to a provider. */
-export function planJobs(req: JobRequest) {
+export function planJobs(original: JobRequest) {
+  const req = expandDraft(original);
   const model = getModel(req.model);
   const params = normalizeParams(model, req.params);
   const refIds = req.refs ?? [];
   const refs = loadRefs(refIds);
   checkRefs(model, refs);
   model.validate?.(params, refs);
-  const prompts = req.prompts.map((p) => p.trim()).filter(Boolean);
+  const prompts = (req.prompts ?? []).map((p) => p.trim()).filter(Boolean);
   if (!prompts.length && model.id !== "topaz-upscale") throw new Error("Write a prompt first");
   const count = Math.min(Math.max(Math.round(req.count ?? 1), 1), 20);
   const hasSeed = model.params.some((s) => s.key === "seed");
@@ -50,6 +66,7 @@ export function planJobs(req: JobRequest) {
       jobs.push({ prompt, params: p });
     }
   }
+  if (req.draftTaskId) for (const j of jobs) j.params.draft_task_id = req.draftTaskId;
   const estimate = model.estimate(params, refs);
   return { model, params, refIds, refs, jobs, estimate, total: estimate.usd * jobs.length };
 }
@@ -60,6 +77,7 @@ export function planJobs(req: JobRequest) {
  */
 export function createJobs(req: JobRequest & { confirmedTotal: number }) {
   const plan = planJobs(req);
+  const parentId = req.draft_of ?? req.parent_id ?? null;
   if (!(typeof req.confirmedTotal === "number" && req.confirmedTotal + 1e-6 >= plan.total)) {
     throw new Error(`Price confirmation mismatch: this request costs $${plan.total.toFixed(3)}. Re-check the estimate and confirm again.`);
   }
@@ -73,7 +91,7 @@ export function createJobs(req: JobRequest & { confirmedTotal: number }) {
   for (const j of plan.jobs) {
     const id = crypto.randomUUID();
     insert.run(id, batchId, plan.model.id, j.prompt, JSON.stringify(j.params), JSON.stringify(plan.refIds), plan.model.provider,
-      plan.estimate.usd, req.parent_id ?? null, now(), monthKey());
+      plan.estimate.usd, parentId, now(), monthKey());
     created.push(getJob(id)!);
   }
   kick();

@@ -81,3 +81,28 @@ test("params are validated before anything is sent", () => {
   assert.throws(() => normalizeParams(m, { resolution: "4k" }), /not one of/);
   assert.throws(() => checkRefs(getModel("kling-v3-pro"), refs({ video: [asset("video")] })), /does not take video/);
 });
+
+test("Seedance draft is 480p and finals render from the draft task", () => {
+  const m = getModel("seedance-2.5");
+  assert.throws(() => m.validate!(normalizeParams(m, { draft: true }), refs()), /always 480p/);
+  const draft = normalizeParams(m, { draft: true, resolution: "480p" });
+  assert.equal((m.build("x", draft, refs()) as any).body.draft, true);
+  const final = { ...normalizeParams(m, { resolution: "1080p" }), draft_task_id: "cgt-123" };
+  const body = (m.build("x", final, refs()) as any).body;
+  assert.deepEqual(body.content, [{ type: "draft_task", draft_task: { id: "cgt-123" } }]);
+  assert.equal(body.resolution, "1080p");
+});
+
+test("MiniMax H3 picks endpoint by mode and prices per second", () => {
+  const m = getModel("minimax-h3");
+  const p = normalizeParams(m, {});
+  close(m.estimate(p, refs()).usd, 0.8);
+  close(m.estimate(normalizeParams(m, { tier: "turbo" }), refs()).usd, 0.4);
+  assert.equal((m.build("x", p, refs()) as any).endpoint, "minimax/h3-max/text-to-video");
+  assert.equal((m.build("x", p, refs({ image: [asset("image")] })) as any).endpoint, "minimax/h3-max/image-to-video");
+  const ref = normalizeParams(m, { image_role: "reference" });
+  const call = m.build("x", ref, refs({ image: [asset("image")], audio: [asset("audio")] })) as any;
+  assert.equal(call.endpoint, "minimax/h3-max/reference-to-video");
+  assert.deepEqual(call.input.reference_audio_urls, ["https://cdn.test/audio"]);
+  assert.throws(() => m.validate!(normalizeParams(m, { tier: "turbo", image_role: "reference" }), refs({ image: [asset("image")] })), /Turbo/);
+});

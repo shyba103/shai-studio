@@ -1,4 +1,4 @@
-# Studio
+# Shai Studio
 
 Personal, local AI image/video studio. Direct provider APIs instead of Higgsfield: see the price before every run, hard monthly cap, job queue, and every result saved automatically to a local library.
 
@@ -16,6 +16,7 @@ On first run the app creates `~/Studio/` with:
 
 - `.env` — paste your keys here (`FAL_KEY`, `ARK_API_KEY`), then restart. Never commit or share it.
 - `library/YYYY-MM/` — every output, plus a `.json` sidecar with prompt, params, references and cost.
+  Each output is also placed in `~/Downloads` as `Shai Studio <name>` (hard link — no extra disk space; override with `STUDIO_DOWNLOADS`).
 - `uploads/` — reference files (deduplicated by hash).
 - `studio.db` — jobs, spend, settings (SQLite).
 
@@ -24,13 +25,15 @@ On first run the app creates `~/Studio/` with:
 | Provider | Used for | Key |
 |---|---|---|
 | BytePlus ModelArk | Seedance 2.5 (direct, cheapest, native 1080p) | `ARK_API_KEY` |
-| fal.ai | GPT Image 2.5, Nano Banana 2, Kling v3, Topaz upscale, Seedance fallback, and hosting reference files | `FAL_KEY` |
+| fal.ai | GPT Image 2.5, MiniMax H3, Kling v3, Nano Banana 2, Topaz upscale, Seedance fallback, and hosting reference files | `FAL_KEY` |
+
+Seedance **Draft** mode (ModelArk): render a 480p preview, then *Final 1080p (same take)* from the job's detail view (within 7 days; billed as 480p + 1080p).
 
 Prices live in `server/models.ts` (`PRICES_VERIFIED`). ModelArk jobs also record the exact cost from returned token usage.
 
 ## Claude (MCP)
 
-`server/mcp.ts` is a zero-dependency MCP server (registered in `.mcp.json`) that talks to the running app:
+`server/mcp.ts` is a zero-dependency MCP server (registered in `.mcp.json` for Claude Code and in Claude Desktop's config) that talks to the running app:
 `list_models`, `upload_reference`, `estimate`, `generate`, `list_jobs`, `get_job`, `cancel_job`, `spend`.
 `generate` needs `confirmed_total_usd`, so Claude has to show the price and get an OK first; the cap still applies.
 

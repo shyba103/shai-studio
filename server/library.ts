@@ -42,6 +42,7 @@ export async function saveOutputs(job: JobRow, outputs: Output[], result: unknow
     const tmp = `${file}.part`;
     await pipeline(Readable.fromWeb(res.body as any), fs.createWriteStream(tmp));
     fs.renameSync(tmp, file);
+    copyToDownloads(file);
     saved.push({ path: path.relative(paths.library, file), kind: out.kind });
   }
 
@@ -61,6 +62,21 @@ export async function saveOutputs(job: JobRow, outputs: Output[], result: unknow
   };
   fs.writeFileSync(path.join(dir, `${base}.json`), JSON.stringify(sidecar, null, 2));
   return saved;
+}
+
+/** Puts a copy of an output in ~/Downloads (hard link when possible). Never fails the job. */
+export function copyToDownloads(file: string) {
+  const target = path.join(paths.downloads, `Shai Studio ${path.basename(file)}`);
+  try {
+    if (fs.existsSync(target)) return;
+    try {
+      fs.linkSync(file, target);
+    } catch {
+      fs.copyFileSync(file, target);
+    }
+  } catch (err) {
+    console.warn(`Could not copy to Downloads: ${err instanceof Error ? err.message : err}`);
+  }
 }
 
 export function libraryPath(rel: string) {

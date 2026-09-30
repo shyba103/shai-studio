@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "studio": {
+    "shai-studio": {
       "command": "node",
       "args": ["server/mcp.ts"]
     }
