@@ -37,13 +37,20 @@ Prices live in `server/models.ts` (`PRICES_VERIFIED`). ModelArk jobs also record
 `list_models`, `upload_reference`, `estimate`, `generate`, `list_jobs`, `get_job`, `cancel_job`, `spend`.
 `generate` needs `confirmed_total_usd`, so Claude has to show the price and get an OK first; the cap still applies.
 
+## Other devices
+
+Top bar → **Other devices** (only on the Mac itself) switches on remote access and shows your private links.
+Home Wi-Fi works out of the box; away from home, install Tailscale on both devices and use the Tailscale link.
+Every non-local request needs the access token (the link sets an HttpOnly cookie); "New link" revokes old ones.
+Reading local file paths and viewing the links stay local-only.
+
 ## Money safety
 
 - Monthly cap (top bar → Cap) is enforced server-side; nothing runs until a cap is set.
 - `POST /api/jobs` requires `confirmedTotal` ≥ the server's own estimate, so a job is only created for a price the owner saw.
 - Queued jobs can be cancelled; once submitted to a provider they are paid.
 - A job interrupted mid-submit is marked failed rather than resubmitted, to avoid double charges.
-- The server binds to `127.0.0.1` only, rejects non-localhost `Host` headers, and requires an `X-Studio: 1` header on `/api/*`, so other websites open in the browser cannot trigger requests.
+- The server binds to `127.0.0.1` only (unless remote access is switched on, which then requires the access token), rejects non-localhost `Host` headers from local callers, and requires an `X-Studio: 1` header on `/api/*`, so other websites open in the browser cannot trigger requests.
 
 ## Layout
 

@@ -1,11 +1,12 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { budgetState, spendReport } from "./budget.ts";
 import { config, paths } from "./config.ts";
-import { db, getAsset, getJob, setSetting, type AssetRow, type JobRow } from "./db.ts";
+import { db, getAsset, getJob, getSetting, setSetting, type AssetRow, type JobRow } from "./db.ts";
 import { cancelJob, createJobs, planJobs, startWorker } from "./jobs.ts";
 import { libraryPath, registerAsset } from "./library.ts";
 import { mimeFor } from "./media.ts";
@@ -104,6 +105,7 @@ route("POST", /^\/api\/assets\/from-job$/, async (req) => {
 
 // Local file path → reference asset (used by the MCP server). The file is copied, never moved.
 route("POST", /^\/api\/assets\/from-path$/, async (req) => {
+  if (!isLocal(req)) throw new HttpError(403, "Local only");
   const { path: src } = await readJsonBody(req);
   if (typeof src !== "string" || !path.isAbsolute(src) || !fs.existsSync(src) || !fs.statSync(src).isFile()) {
     throw new HttpError(400, "path must be an absolute path to an existing file");
@@ -158,6 +160,85 @@ route("POST", /^\/api\/jobs\/([\w-]+)\/cancel$/, (_req, _res, [id]) => {
   return publicJob(getJob(id)!);
 });
 
+// ---------------- remote access ----------------
+// Owner-requested: use the studio from any of his computers. Off until switched on in the UI (on this Mac).
+// When on, the app listens on all interfaces (home Wi-Fi, Tailscale) and every non-local request must carry
+// the access token (link ?token=… once, then an HttpOnly cookie). Rotating the token revokes old links.
+
+const TOKEN_COOKIE = "shai_studio_token";
+
+function isLocal(req: http.IncomingMessage) {
+  const a = req.socket.remoteAddress || "";
+  return a === "127.0.0.1" || a === "::1" || a === "::ffff:127.0.0.1";
+}
+
+const remoteEnabled = () => getSetting("remote_enabled") === "1";
+
+function remoteToken() {
+  let t = getSetting("remote_token");
+  if (!t) {
+    t = crypto.randomBytes(24).toString("base64url");
+    setSetting("remote_token", t);
+  }
+  return t;
+}
+
+function tokenMatches(given: string | undefined) {
+  const expected = Buffer.from(remoteToken());
+  const actual = Buffer.from(given || "");
+  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+}
+
+function cookie(req: http.IncomingMessage, name: string) {
+  return String(req.headers.cookie || "").split(/;\s*/).find((c) => c.startsWith(`${name}=`))?.slice(name.length + 1);
+}
+
+/** Returns true when the request was fully handled (redirect after token login). */
+function authorizeRemote(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
+  if (!remoteEnabled()) throw new HttpError(403, "Remote access is off");
+  const queryToken = url.searchParams.get("token");
+  if (queryToken && tokenMatches(queryToken)) {
+    url.searchParams.delete("token");
+    res.writeHead(302, {
+      "Set-Cookie": `${TOKEN_COOKIE}=${queryToken}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000`,
+      Location: url.pathname + url.search,
+    });
+    res.end();
+    return true;
+  }
+  if (!tokenMatches(cookie(req, TOKEN_COOKIE))) throw new HttpError(401, "Open Shai Studio with your access link");
+  return false;
+}
+
+function remoteLinks() {
+  const token = remoteToken();
+  const links: { label: string; url: string }[] = [];
+  for (const [name, addrs] of Object.entries(os.networkInterfaces())) {
+    for (const a of addrs ?? []) {
+      if (a.family !== "IPv4" || a.internal) continue;
+      const label = a.address.startsWith("100.") ? "Tailscale — works anywhere" : `Home network only (${name})`;
+      links.push({ label, url: `http://${a.address}:${config.port}/?token=${token}` });
+    }
+  }
+  return links;
+}
+
+route("GET", /^\/api\/remote$/, (req) => {
+  if (!isLocal(req)) throw new HttpError(403, "Local only");
+  return { enabled: remoteEnabled(), links: remoteEnabled() ? remoteLinks() : [] };
+});
+
+route("POST", /^\/api\/remote$/, async (req) => {
+  if (!isLocal(req)) throw new HttpError(403, "Local only");
+  const body = await readJsonBody(req);
+  if (body.rotate) setSetting("remote_token", crypto.randomBytes(24).toString("base64url"));
+  if (typeof body.enabled === "boolean") {
+    setSetting("remote_enabled", body.enabled ? "1" : "0");
+    setImmediate(listen);
+  }
+  return { enabled: remoteEnabled(), links: remoteEnabled() ? remoteLinks() : [] };
+});
+
 // ---------------- static ----------------
 
 route("GET", /^\/library\/(.+)$/, (req, res, [rel]) => sendFile(res, libraryPath(decodeURIComponent(rel)), req));
@@ -171,10 +252,14 @@ route("GET", /^\/(.*)$/, (req, res, [rel]) => {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", "http://localhost");
   try {
-    // Only this machine may drive the API: reject DNS-rebinding Hosts, and require a custom header on
-    // every API call so other websites open in the browser cannot trigger (paid) requests cross-origin.
-    const host = String(req.headers.host || "").replace(/:\d+$/, "");
-    if (!["localhost", "127.0.0.1", "[::1]"].includes(host)) throw new HttpError(403, "Forbidden host");
+    // Local callers: reject DNS-rebinding Hosts. Remote callers (only when enabled): require the access token.
+    // Every API call also needs a custom header so other websites in the browser can't trigger paid requests.
+    if (isLocal(req)) {
+      const host = String(req.headers.host || "").replace(/:\d+$/, "");
+      if (!["localhost", "127.0.0.1", "[::1]"].includes(host)) throw new HttpError(403, "Forbidden host");
+    } else if (authorizeRemote(req, res, url)) {
+      return;
+    }
     if (url.pathname.startsWith("/api/") && req.headers["x-studio"] !== "1") throw new HttpError(403, "Missing X-Studio header");
     for (const r of routes) {
       if (r.method !== req.method) continue;
@@ -197,11 +282,27 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// This app spends money: localhost only, unless the owner switches on token-protected remote access.
+let firstListen = true;
+function listen() {
+  const host = remoteEnabled() ? "0.0.0.0" : "127.0.0.1";
+  const start = () =>
+    server.listen(config.port, host, () => {
+      console.log(`Remote access: ${remoteEnabled() ? "ON (access link required from other devices)" : "off"}`);
+      if (!firstListen) return;
+      firstListen = false;
+      const keys = keyStatus();
+      console.log(`Shai Studio running at http://localhost:${config.port}${config.mock ? "  [MOCK MODE — no API calls, no cost]" : ""}`);
+      console.log(`Library: ${paths.library} · copies in ${paths.downloads}`);
+      console.log(`Keys (${paths.env}, picked up live): fal ${keys.fal ? "✓" : "✗ missing"} · ModelArk ${keys.modelark ? "✓" : "✗ missing"}`);
+    });
+  if (server.listening) {
+    server.close(start);
+    server.closeAllConnections();
+  } else {
+    start();
+  }
+}
+
 startWorker();
-// Localhost only — this app spends money; it must never be reachable from the network.
-server.listen(config.port, "127.0.0.1", () => {
-  const keys = keyStatus();
-  console.log(`Shai Studio running at http://localhost:${config.port}${config.mock ? "  [MOCK MODE — no API calls, no cost]" : ""}`);
-  console.log(`Library: ${paths.library} · copies in ${paths.downloads}`);
-  console.log(`Keys (${paths.env}, picked up live): fal ${keys.fal ? "✓" : "✗ missing"} · ModelArk ${keys.modelark ? "✓" : "✗ missing"}`);
-});
+listen();

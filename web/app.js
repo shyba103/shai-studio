@@ -360,6 +360,39 @@ async function detailAction(act, j) {
   $("#prompt").focus();
 }
 
+// ---------------- other devices ----------------
+
+async function openRemote(update) {
+  const r = update ? await api("/api/remote", { method: "POST", body: update }) : await api("/api/remote");
+  const dlg = $("#remote");
+  dlg.innerHTML = `
+    <div class="body">
+      <h2>Use Shai Studio on other devices</h2>
+      <p>Turn this on, then open one of the links below on your other computer or phone. The link contains a private
+        access code — don't share it. This Mac must be on and running Shai Studio.</p>
+      <label class="switch"><input type="checkbox" id="remoteOn" ${r.enabled ? "checked" : ""}> Allow access from my other devices</label>
+      ${r.enabled ? (r.links.length ? r.links.map((l) => `
+        <div class="link-row"><span class="lbl">${esc(l.label)}</span><code>${esc(l.url)}</code>
+          <button class="ghost copy" data-url="${esc(l.url)}">Copy</button></div>`).join("")
+        : `<p>No network found — connect this Mac to Wi-Fi.</p>`) : ""}
+      <p>Away from home? Install <b>Tailscale</b> (free) on this Mac and the other device, sign in with the same account,
+        and a "Tailscale — works anywhere" link appears here.</p>
+      <div class="actions">
+        ${r.enabled ? `<button class="ghost" id="rotate" title="Old links stop working">New link (revoke old)</button>` : ""}
+        <button class="ghost" id="remoteClose">Close</button>
+      </div>
+    </div>`;
+  $("#remoteOn").onchange = (e) => openRemote({ enabled: e.target.checked }).catch((err) => alert(err.message));
+  $("#remoteClose").onclick = () => dlg.close();
+  if ($("#rotate")) $("#rotate").onclick = () => confirm("Create a new link? Devices using the old one will need the new link.") && openRemote({ rotate: true });
+  dlg.querySelectorAll(".copy").forEach((b) => (b.onclick = async () => {
+    await navigator.clipboard.writeText(b.dataset.url);
+    b.textContent = "Copied ✓";
+  }));
+  if (!dlg.open) dlg.showModal();
+}
+$("#remoteBtn").onclick = () => openRemote().catch((e) => alert(e.message));
+
 // ---------------- boot ----------------
 
 async function boot() {
@@ -373,6 +406,8 @@ async function boot() {
     $("#filterModel").add(new Option(m.label, m.id));
   }
   renderBudget(s.budget);
+  // The "Other devices" panel is only available on this Mac itself.
+  api("/api/remote").then(() => ($("#remoteBtn").hidden = false)).catch(() => {});
   let last = null;
   try { last = localStorage.getItem("studio.model"); } catch {}
   selectModel(last || s.models[0].id);
