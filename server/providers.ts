@@ -99,7 +99,15 @@ async function arkSubmit(body: Record<string, unknown>): Promise<Submitted> {
     body: JSON.stringify({ model: config.arkSeedanceModel, ...body }),
   });
   const data = await readJson(res);
-  if (!res.ok || !data.id) throw new ProviderError(`ModelArk rejected the request: ${errorMessage(res.status, data)}`);
+  if (!res.ok || !data.id) {
+    const msg = errorMessage(res.status, data);
+    // Seedance refuses realistic human faces in references unless they come from ModelArk itself (trusted outputs)
+    // or from the paid authorized-portrait library. Nothing is charged for a rejected request.
+    const hint = /real person|real human|face/i.test(msg)
+      ? " — Seedance blocks realistic faces in reference images (not charged). Use Kling v3 Pro or MiniMax H3 for this shot."
+      : "";
+    throw new ProviderError(`ModelArk rejected the request: ${msg}${hint}`);
+  }
   return { requestId: data.id, meta: { model: config.arkSeedanceModel } };
 }
 
