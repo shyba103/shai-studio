@@ -73,7 +73,13 @@ async function falPoll(meta: Record<string, any>): Promise<PollResult> {
   if (status.status !== "COMPLETED") return { state: "pending" };
   const out = await fetch(meta.response_url, { headers: falHeaders() });
   const result = await readJson(out);
-  if (!out.ok) return { state: "failed", error: `fal: ${errorMessage(out.status, result)}`, result };
+  if (!out.ok) {
+    const msg = errorMessage(out.status, result);
+    const hint = /likenesses of real people|real person/i.test(msg)
+      ? "Seedance blocks realistic faces in references on every API route (not charged). Use Kling v3 Pro or MiniMax H3 for this shot."
+      : msg;
+    return { state: "failed", error: `fal: ${hint}`, result };
+  }
   const outputs = falOutputs(result);
   if (!outputs.length) return { state: "failed", error: "fal returned no output files", result };
   return { state: "done", outputs, result };
@@ -104,7 +110,7 @@ async function arkSubmit(body: Record<string, unknown>): Promise<Submitted> {
     // Seedance refuses realistic human faces in references unless they come from ModelArk itself (trusted outputs)
     // or from the paid authorized-portrait library. Nothing is charged for a rejected request.
     const hint = /real person|real human|face/i.test(msg)
-      ? " — Seedance blocks realistic faces in reference images (not charged). Use Kling v3 Pro or MiniMax H3 for this shot."
+      ? " — Seedance blocks realistic faces in reference images on every API route (not charged). Use Kling v3 Pro or MiniMax H3 for this shot."
       : "";
     throw new ProviderError(`ModelArk rejected the request: ${msg}${hint}`);
   }
