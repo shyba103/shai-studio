@@ -164,6 +164,13 @@ dialog {
   background: rgba(18, 18, 26, 0.96); color: var(--text); border: 1px solid var(--line-strong); border-radius: 20px; padding: 0;
   width: min(1100px, 94vw); max-height: 92vh; box-shadow: 0 40px 120px rgba(0, 0, 0, 0.6);
 }
+dialog { position: fixed; }
+.close-x {
+  position: absolute; top: 12px; right: 12px; z-index: 2; width: 36px; height: 36px; border-radius: 50%;
+  border: 1px solid var(--line-strong); background: rgba(0, 0, 0, 0.6); backdrop-filter: blur(8px);
+  color: #fff; font-size: 22px; line-height: 32px; padding: 0; transition: background .15s, transform .15s;
+}
+.close-x:hover { background: rgba(255, 255, 255, 0.15); transform: scale(1.05); }
 dialog::backdrop { background: rgba(4, 4, 8, 0.72); backdrop-filter: blur(6px); }
 .detail { display: grid; grid-template-columns: 1fr 370px; min-height: 60vh; }
 .detail .viewer { background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12px; max-height: 92vh; overflow: auto; }

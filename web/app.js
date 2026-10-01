@@ -299,8 +299,9 @@ async function openDetail(id) {
   const dlg = $("#detail");
   const video = j.outputs.find((o) => o.kind === "video");
   dlg.innerHTML = `
+    <button class="close-x" data-act="close" title="Close (Esc)" aria-label="Close">×</button>
     <div class="detail">
-      <div class="viewer">${j.outputs.map((o) => o.kind === "video" ? `<video src="${o.url}" controls autoplay loop playsinline></video>` : mediaTag(o)).join("") || `<div class="empty">${esc(j.status)}</div>`}</div>
+      <div class="viewer">${j.outputs.map((o) => o.kind === "video" ? `<video src="${o.url}" controls autoplay playsinline></video>` : mediaTag(o)).join("") || `<div class="empty">${esc(j.status)}</div>`}</div>
       <div class="side">
         <div><span class="status ${j.status}">${j.status}</span> · <b>${esc(j.model)}</b></div>
         <div class="meta">${j.cost_actual != null ? `Cost ${usd(j.cost_actual)} (actual)` : `Cost ~${usd(j.cost_estimate)} (estimate)`} · ${new Date(j.created_at).toLocaleString()}</div>
@@ -322,6 +323,12 @@ async function openDetail(id) {
     </div>`;
   dlg.querySelectorAll("[data-act]").forEach((b) => (b.onclick = () => detailAction(b.dataset.act, j).catch((e) => alert(e.message))));
   dlg.showModal();
+}
+
+// Click outside a dialog's content closes it; closing also stops any playing video.
+for (const dlg of document.querySelectorAll("dialog")) {
+  dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+  dlg.addEventListener("close", () => dlg.querySelectorAll("video").forEach((v) => v.pause()));
 }
 
 const isDraft = (j) => j.model === "seedance-2.5" && j.params.draft && j.status === "done";
