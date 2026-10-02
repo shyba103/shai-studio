@@ -13,6 +13,8 @@ export type ParamSpec = {
   min?: number;
   max?: number;
   help?: string;
+  /** Legacy option values mapped to current ones. */
+  aliases?: Record<string, string>;
 };
 
 export type Refs = { image: AssetRow[]; video: AssetRow[]; audio: AssetRow[] };
@@ -280,17 +282,31 @@ const GPT_PRICE_ROWS: Record<string, number[]> = {
   "2560x1440": [0.00615, 0.01434, 0.05529, 0.09828, 0.2211],
   "3840x2160": [0.01113, 0.02595, 0.10008, 0.1779, 0.40026],
 };
+// Labels say the actual orientation (fal's own preset names, e.g. "portrait_16_9", read as 16:9 but are vertical).
 const GPT_SIZES: Record<string, { value: unknown; row: string }> = {
-  auto: { value: "auto", row: "1024x1024" },
-  square_hd: { value: "square_hd", row: "1024x1024" },
-  portrait_4_3: { value: "portrait_4_3", row: "1024x768" },
-  portrait_16_9: { value: "portrait_16_9", row: "1024x1536" },
-  landscape_4_3: { value: "landscape_4_3", row: "1024x768" },
-  landscape_16_9: { value: "landscape_16_9", row: "1920x1080" },
-  "portrait_2k (1440×2560)": { value: { width: 1440, height: 2560 }, row: "2560x1440" },
-  "landscape_2k (2560×1440)": { value: { width: 2560, height: 1440 }, row: "2560x1440" },
-  "portrait_4k (2160×3840)": { value: { width: 2160, height: 3840 }, row: "3840x2160" },
-  "landscape_4k (3840×2160)": { value: { width: 3840, height: 2160 }, row: "3840x2160" },
+  "9:16 vertical": { value: "portrait_16_9", row: "1024x1536" },
+  "16:9 horizontal": { value: "landscape_16_9", row: "1920x1080" },
+  "1:1 square": { value: "square_hd", row: "1024x1024" },
+  "3:4 vertical": { value: "portrait_4_3", row: "1024x768" },
+  "4:3 horizontal": { value: "landscape_4_3", row: "1024x768" },
+  "9:16 vertical · 2K (1440×2560)": { value: { width: 1440, height: 2560 }, row: "2560x1440" },
+  "16:9 horizontal · 2K (2560×1440)": { value: { width: 2560, height: 1440 }, row: "2560x1440" },
+  "9:16 vertical · 4K (2160×3840)": { value: { width: 2160, height: 3840 }, row: "3840x2160" },
+  "16:9 horizontal · 4K (3840×2160)": { value: { width: 3840, height: 2160 }, row: "3840x2160" },
+  "auto (match reference)": { value: "auto", row: "1024x1024" },
+};
+// Old option names, so re-running earlier jobs keeps working.
+const GPT_SIZE_ALIASES: Record<string, string> = {
+  portrait_16_9: "9:16 vertical",
+  landscape_16_9: "16:9 horizontal",
+  square_hd: "1:1 square",
+  portrait_4_3: "3:4 vertical",
+  landscape_4_3: "4:3 horizontal",
+  "portrait_2k (1440×2560)": "9:16 vertical · 2K (1440×2560)",
+  "landscape_2k (2560×1440)": "16:9 horizontal · 2K (2560×1440)",
+  "portrait_4k (2160×3840)": "9:16 vertical · 4K (2160×3840)",
+  "landscape_4k (3840×2160)": "16:9 horizontal · 4K (3840×2160)",
+  auto: "auto (match reference)",
 };
 const GPT_REF_INPUT_USD = 0.01; // ≈ $8/M input image tokens per reference image
 
@@ -303,7 +319,7 @@ function gptImage(variant: "sunburst" | "flare"): ModelDef {
     refs: { image: 16 },
     params: [
       { key: "quality", label: "Quality", type: "select", options: GPT_QUALITIES, default: "high" },
-      { key: "size", label: "Size", type: "select", options: Object.keys(GPT_SIZES), default: "portrait_16_9" },
+      { key: "size", label: "Size", type: "select", options: Object.keys(GPT_SIZES), default: "9:16 vertical", aliases: GPT_SIZE_ALIASES },
       { key: "num_images", label: "Images", type: "number", min: 1, max: 4, default: 1 },
       { key: "output_format", label: "Format", type: "select", options: ["png", "jpeg", "webp"], default: "png" },
     ],
@@ -581,7 +597,10 @@ export function normalizeParams(model: ModelDef, raw: Params = {}): Params {
       if (spec.max != null && v > spec.max) throw new Error(`${spec.label} must be ≤ ${spec.max}`);
     } else if (spec.type === "boolean") {
       v = v === true || v === "true";
-    } else if (spec.options && !spec.options.includes(v)) {
+    } else if (spec.aliases?.[v]) {
+      v = spec.aliases[v];
+    }
+    if (spec.type === "select" && spec.options && !spec.options.includes(v)) {
       throw new Error(`${spec.label}: "${v}" is not one of ${spec.options.join(", ")}`);
     }
     out[spec.key] = v;

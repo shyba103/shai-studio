@@ -41,8 +41,8 @@ const jobRequest = {
 
 // Owner preference: images requested from chat default to 2K (explicit params still win).
 const CHAT_DEFAULTS: Record<string, Record<string, unknown>> = {
-  "gpt-image-2.5-sunburst": { size: "portrait_2k (1440×2560)" },
-  "gpt-image-2.5-flare": { size: "portrait_2k (1440×2560)" },
+  "gpt-image-2.5-sunburst": { size: "9:16 vertical · 2K (1440×2560)" },
+  "gpt-image-2.5-flare": { size: "9:16 vertical · 2K (1440×2560)" },
   "nano-banana-2": { resolution: "2K" },
 };
 const withChatDefaults = (req: any) =>

@@ -118,3 +118,12 @@ test("Seedance 2.0 uses its own model id, rates and 1088-line 1080p", () => {
   assert.throws(() => m.validate!(normalizeParams(m, { variant: "fast" }), refs()), /up to 720p/);
   assert.throws(() => normalizeParams(m, { duration: 20 }), /≤ 15/);
 });
+
+test("GPT Image size labels match the real orientation; old names still work", () => {
+  const m = getModel("gpt-image-2.5-sunburst");
+  const wide = m.build("x", normalizeParams(m, { size: "16:9 horizontal" }), refs()) as any;
+  assert.equal(wide.input.image_size, "landscape_16_9");
+  const tall = m.build("x", normalizeParams(m, {}), refs()) as any;
+  assert.equal(tall.input.image_size, "portrait_16_9");
+  assert.equal(normalizeParams(m, { size: "portrait_16_9" }).size, "9:16 vertical");
+});

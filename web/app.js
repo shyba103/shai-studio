@@ -48,7 +48,10 @@ function selectModel(id, keep = {}) {
   const r = state.model.refs;
   $("#refLimits").textContent = ["image", "video", "audio"].filter((k) => r[k]).map((k) => `${k} ≤${r[k]}`).join(" · ") || "none";
   state.values = {};
-  for (const p of state.model.params) state.values[p.key] = keep[p.key] !== undefined ? keep[p.key] : p.default;
+  for (const p of state.model.params) {
+    const v = keep[p.key] !== undefined ? keep[p.key] : p.default;
+    state.values[p.key] = p.aliases?.[v] ?? v; // older jobs may use renamed option values
+  }
   renderParams();
   renderRefs();
   refreshEstimate();
