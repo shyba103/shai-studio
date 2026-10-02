@@ -106,3 +106,15 @@ test("MiniMax H3 picks endpoint by mode and prices per second", () => {
   assert.deepEqual(call.input.reference_audio_urls, ["https://cdn.test/audio"]);
   assert.throws(() => m.validate!(normalizeParams(m, { tier: "turbo", image_role: "reference" }), refs({ image: [asset("image")] })), /Turbo/);
 });
+
+test("Seedance 2.0 uses its own model id, rates and 1088-line 1080p", () => {
+  const m = getModel("seedance-2.0");
+  const p = normalizeParams(m, {});
+  close(m.estimate(p, refs()).usd, (1088 * 1920 * 24 * 5 / 1024) * 7.7 / 1e6);
+  assert.equal((m.build("x", p, refs()) as any).body.model, "dreamina-seedance-2-0-260128");
+  const fast = normalizeParams(m, { variant: "fast", resolution: "720p" });
+  assert.equal((m.build("x", fast, refs()) as any).body.model, "dreamina-seedance-2-0-fast-260128");
+  close(m.estimate(fast, refs()).usd, (704 * 1248 * 24 * 5 / 1024) * 4.2 / 1e6);
+  assert.throws(() => m.validate!(normalizeParams(m, { variant: "fast" }), refs()), /up to 720p/);
+  assert.throws(() => normalizeParams(m, { duration: 20 }), /≤ 15/);
+});

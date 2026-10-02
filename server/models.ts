@@ -208,6 +208,67 @@ const seedanceFal: ModelDef = {
   },
 };
 
+// ---------- Seedance 2.0 / 2.0 Fast (ModelArk) ----------
+// Same API as 2.5, 4–15 s. Billed on 24 frames per second (no extra frame) at 1088-line 1080p sizes,
+// per the ModelArk pricing table (1920×1088 × 5 s = 244,800 tokens). Fast has no 1080p.
+const SEEDANCE20_IDS = { standard: "dreamina-seedance-2-0-260128", fast: "dreamina-seedance-2-0-fast-260128" } as const;
+const SEEDANCE20_RATES = {
+  standard: { sd: [7.0, 4.3], hd: [7.7, 4.7] },
+  fast: { sd: [5.6 * 0.75, 3.3 * 0.75], hd: [NaN, NaN] }, // 25% time-limited discount on ModelArk
+} as const;
+const SEEDANCE20_DIMS: Record<string, Record<string, [number, number]>> = {
+  ...SEEDANCE_DIMS,
+  "1080p": { "16:9": [1920, 1088], "9:16": [1088, 1920], "1:1": [1440, 1440], "4:3": [1664, 1248], "3:4": [1248, 1664], "21:9": [2176, 928] },
+};
+
+function seedance20Rate(p: Params, refs: Refs) {
+  return SEEDANCE20_RATES[p.variant as "standard" | "fast"][p.resolution === "1080p" ? "hd" : "sd"][refs.video.length ? 1 : 0];
+}
+
+const seedance20: ModelDef = {
+  id: "seedance-2.0",
+  label: "Seedance 2.0 · ModelArk (direct)",
+  kind: "video",
+  provider: "modelark",
+  refs: { image: 9, video: 3, audio: 3 },
+  params: [
+    { key: "variant", label: "Variant", type: "select", options: ["standard", "fast"], default: "standard", help: "fast = cheaper, up to 720p" },
+    ...seedanceParams.map((p) => (p.key === "duration" ? { ...p, max: 15 } : p)),
+  ],
+  note: "Cheaper than 2.5 (1080p ≈ $0.38/s). Same @Image 1 / @Video 1 / @Audio 1 references; realistic faces are blocked like 2.5.",
+  validate(p, refs) {
+    if (p.variant === "fast" && p.resolution === "1080p") throw new Error("Seedance 2.0 Fast goes up to 720p — pick 720p or variant standard");
+    seedanceValidate(p, refs);
+  },
+  estimate(p, refs) {
+    const ratio = p.ratio === "adaptive" ? "16:9" : p.ratio;
+    const [w, h] = SEEDANCE20_DIMS[p.resolution][ratio];
+    const perSecond = (w * h * 24) / 1024;
+    const inputSeconds = refs.video.reduce((sum, v) => sum + (v.duration ?? 15), 0);
+    const tokens = perSecond * (p.duration + inputSeconds);
+    const rate = seedance20Rate(p, refs);
+    const usd = (tokens * rate) / 1e6;
+    return {
+      usd,
+      approx: p.ratio === "adaptive",
+      lines: [
+        `${p.duration}s × ${w}×${h} @24fps ≈ ${Math.round(perSecond * p.duration).toLocaleString()} tokens`,
+        ...(refs.video.length ? [`+ ${inputSeconds}s input video ≈ ${Math.round(perSecond * inputSeconds).toLocaleString()} tokens`] : []),
+        `× $${rate.toFixed(2)}/M tokens (${p.variant}) = $${usd.toFixed(3)} ($${(usd / p.duration).toFixed(3)}/s)`,
+      ],
+      warnings: refs.video.some((v) => v.duration == null) ? ["Unknown reference video length; assuming 15 s"] : [],
+    };
+  },
+  build(prompt, p, refs) {
+    const call = seedanceModelArk.build(prompt, { ...p, draft: false }, refs) as { provider: "modelark"; body: Record<string, unknown> };
+    return { provider: "modelark", body: { ...call.body, model: SEEDANCE20_IDS[p.variant as "standard" | "fast"] } };
+  },
+  actualCost(result, p, refs) {
+    const tokens = result?.usage?.total_tokens ?? result?.usage?.completion_tokens;
+    return typeof tokens === "number" ? (tokens * seedance20Rate(p, refs)) / 1e6 : undefined;
+  },
+};
+
 // ---------- GPT Image 2.5 (fal; per-image price by size × quality) ----------
 
 const GPT_QUALITIES = ["low", "medium", "high", "xhigh", "max"];
@@ -494,7 +555,7 @@ function topazFactor(target: string, shortSide: number) {
 }
 
 // Order = menu order. GPT Image is the owner's preferred image model.
-export const MODELS: ModelDef[] = [seedanceModelArk, gptImage("sunburst"), gptImage("flare"), minimax, klingV3, nanoBanana, topaz, seedanceFal];
+export const MODELS: ModelDef[] = [seedanceModelArk, seedance20, gptImage("sunburst"), gptImage("flare"), minimax, klingV3, nanoBanana, topaz, seedanceFal];
 
 export function getModel(id: string) {
   const m = MODELS.find((x) => x.id === id);

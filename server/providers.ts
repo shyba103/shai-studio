@@ -114,7 +114,7 @@ async function arkSubmit(body: Record<string, unknown>): Promise<Submitted> {
       : "";
     throw new ProviderError(`ModelArk rejected the request: ${msg}${hint}`);
   }
-  return { requestId: data.id, meta: { model: config.arkSeedanceModel } };
+  return { requestId: data.id, meta: { model: body.model ?? config.arkSeedanceModel } };
 }
 
 async function arkPoll(requestId: string): Promise<PollResult> {
