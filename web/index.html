@@ -47,8 +47,16 @@
         <span>References <small id="refLimits"></small></span>
         <div id="drop" class="drop">
           <div id="refs" class="refs"></div>
-          <div class="drop-hint"><span id="dropText">Drop images / videos / audio</span> here or <label class="link">browse<input id="fileInput" type="file" multiple hidden accept="image/*,video/*,audio/*"></label>
-            · <span class="link" id="savedBtn">saved references</span></div>
+          <div class="drop-hint"><span id="dropText">Drop images / videos / audio</span> here</div>
+          <div class="ref-actions">
+            <label class="ref-btn" title="Pick files from this computer">
+              <span class="ico">⬆</span> Upload new
+              <input id="fileInput" type="file" multiple hidden accept="image/*,video/*,audio/*">
+            </label>
+            <button type="button" class="ref-btn" id="savedBtn" title="Reuse something you uploaded before">
+              <span class="ico">▦</span> Saved references
+            </button>
+          </div>
         </div>
       </div>
 

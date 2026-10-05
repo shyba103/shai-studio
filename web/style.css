@@ -244,3 +244,13 @@ img.thumb, video.thumb, .saved-item img, .saved-item video { display: block; }
 .row-actions .dl { text-decoration: none; text-align: center; }
 
 .row-actions .evolink { color: var(--text); border-color: rgba(139, 123, 255, 0.5); }
+
+.ref-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 4px; }
+.ref-btn {
+  display: flex; align-items: center; justify-content: center; gap: 7px; padding: 9px 10px; cursor: pointer;
+  background: var(--panel2); border: 1px solid var(--line-strong); border-radius: 10px; color: var(--text);
+  font-size: 12px; font-weight: 600; transition: border-color .15s, background .15s;
+}
+.ref-btn:hover { border-color: var(--violet); background: rgba(139, 123, 255, 0.1); }
+.ref-btn .ico { font-size: 13px; opacity: .8; }
+.drop-hint { padding: 6px 8px 8px; }
