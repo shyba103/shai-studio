@@ -94,6 +94,8 @@ export function createJobs(req: JobRequest & { confirmedTotal: number }) {
       plan.estimate.usd, parentId, now(), monthKey());
     created.push(getJob(id)!);
   }
+  // Keep the reference library sorted by what was used most recently.
+  for (const id of plan.refIds) db.prepare("UPDATE assets SET last_used_at = ?, hidden = 0 WHERE id = ?").run(now(), id);
   kick();
   return created;
 }

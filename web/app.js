@@ -246,11 +246,17 @@ function renderJobs() {
           <div class="meta"><span class="status ${j.status}">${j.status}</span>${j.params.draft ? ` · <b>draft</b>` : ""} · ${esc(j.model)} · ${j.cost_actual != null ? usd(j.cost_actual) : `~${usd(j.cost_estimate)}`} · ${new Date(j.created_at).toLocaleString()}</div>
           ${j.error ? `<div class="err">${esc(j.error)}</div>` : ""}
         </div>
-        <div>${j.status === "queued" ? `<button class="ghost cancel" data-id="${j.id}">Cancel</button>` : ""}</div>
+        <div class="row-actions">
+          <button class="ghost reuse" data-id="${j.id}" title="Load this prompt, settings and references back into the form">Reuse</button>
+          ${j.status === "queued" ? `<button class="ghost cancel" data-id="${j.id}">Cancel</button>` : ""}
+        </div>
       </div>`).join("") : `<div class="empty">No jobs yet.</div>`;
     $("#queue").querySelectorAll(".job").forEach((el) => (el.onclick = (e) => {
-      if (e.target.classList.contains("cancel")) return;
+      if (e.target.closest(".row-actions")) return;
       openDetail(el.dataset.id);
+    }));
+    $("#queue").querySelectorAll(".reuse").forEach((b) => (b.onclick = async () => {
+      try { await detailAction("rerun", await api(`/api/jobs/${b.dataset.id}`)); } catch (e) { alert(e.message); }
     }));
     $("#queue").querySelectorAll(".cancel").forEach((b) => (b.onclick = async () => {
       try { await api(`/api/jobs/${b.dataset.id}/cancel`, { method: "POST" }); loadJobs(); } catch (e) { alert(e.message); }
@@ -313,7 +319,7 @@ async function openDetail(id) {
         <pre>${esc(JSON.stringify(j.params, null, 1))}</pre>
         ${j.refs.length ? `<div class="refs">${j.refs.map((a) => `<div class="ref">${a.kind === "image" ? `<img class="thumb" src="${a.url}">` : `<div class="thumb">${a.kind}</div>`}<div class="name">${esc(a.name)}</div></div>`).join("")}</div>` : ""}
         <div class="actions">
-          <button data-act="rerun">Re-run</button>
+          <button data-act="rerun" title="Load this prompt, settings and references back into the form">Reuse settings</button>
           <button data-act="vary">Variations</button>
           ${j.outputs.length ? `<button data-act="ref">Use as reference</button>` : ""}
           ${isDraft(j) ? `<button data-act="final">Final 1080p (same take)</button>` : ""}
@@ -368,7 +374,55 @@ async function detailAction(act, j) {
   }
   dlg.close();
   $("#prompt").focus();
+  $(".create").scrollTo({ top: 0, behavior: "smooth" });
+  window.scrollTo({ top: 0, behavior: "smooth" });
 }
+
+// ---------------- saved references ----------------
+
+async function openSaved() {
+  const { assets } = await api("/api/assets");
+  const dlg = $("#saved");
+  const picked = () => new Set(state.refs.map((a) => a.id));
+  const render = () => {
+    const on = picked();
+    dlg.innerHTML = `
+      <button class="close-x" id="savedClose" aria-label="Close">×</button>
+      <div class="body">
+        <h2>Saved references</h2>
+        <p>Everything you've uploaded stays here. Click to add or remove from this generation.</p>
+        <div class="saved-grid">${assets.length ? assets.map((a) => `
+          <div class="saved-item ${on.has(a.id) ? "on" : ""}" data-id="${a.id}" title="${esc(a.name)}">
+            ${a.kind === "image" ? `<img src="${a.url}" loading="lazy">`
+              : a.kind === "video" ? `<video src="${a.url}#t=0.5" muted preload="metadata"></video>`
+              : `<div class="audio">♪</div>`}
+            <span class="tag">${a.kind}${a.duration ? ` · ${a.duration.toFixed(0)}s` : ""}</span>
+            <button class="x" data-hide="${a.id}" title="Remove from saved">×</button>
+            <div class="name">${esc(a.name)}</div>
+          </div>`).join("") : `<div class="empty">Nothing saved yet — upload a reference once and it appears here.</div>`}</div>
+        <div class="actions"><button class="ghost" id="savedDone">Done</button></div>
+      </div>`;
+    $("#savedClose").onclick = $("#savedDone").onclick = () => dlg.close();
+    dlg.querySelectorAll(".saved-item").forEach((el) => (el.onclick = async (e) => {
+      const id = el.dataset.id;
+      if (e.target.dataset.hide) {
+        if (!confirm("Remove this reference from the saved list? (The file itself is kept.)")) return;
+        await api(`/api/assets/${id}/hide`, { method: "POST" });
+        assets.splice(assets.findIndex((a) => a.id === id), 1);
+      } else if (on.has(id)) {
+        state.refs = state.refs.filter((a) => a.id !== id);
+      } else {
+        state.refs.push(assets.find((a) => a.id === id));
+      }
+      renderRefs();
+      refreshEstimate();
+      render();
+    }));
+  };
+  render();
+  if (!dlg.open) dlg.showModal();
+}
+$("#savedBtn").onclick = () => openSaved().catch((e) => showError(e.message));
 
 // ---------------- other devices ----------------
 

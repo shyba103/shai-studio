@@ -42,7 +42,8 @@
         <span>References <small id="refLimits"></small></span>
         <div id="drop" class="drop">
           <div id="refs" class="refs"></div>
-          <div class="drop-hint">Drop images / videos / audio here or <label class="link">browse<input id="fileInput" type="file" multiple hidden accept="image/*,video/*,audio/*"></label></div>
+          <div class="drop-hint">Drop images / videos / audio here or <label class="link">browse<input id="fileInput" type="file" multiple hidden accept="image/*,video/*,audio/*"></label>
+            · <span class="link" id="savedBtn">saved references</span></div>
         </div>
       </div>
 
@@ -76,6 +77,7 @@
 
   <dialog id="detail"></dialog>
   <dialog id="remote" class="remote"></dialog>
+  <dialog id="saved" class="saved"></dialog>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

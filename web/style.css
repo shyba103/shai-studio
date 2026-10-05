@@ -146,6 +146,7 @@ textarea { resize: vertical; line-height: 1.55; }
 .status.failed, .status.cancelled { color: var(--bad); background: rgba(255, 107, 125, 0.1); }
 .status.running, .status.submitting, .status.downloading, .status.queued { color: var(--warn); background: rgba(255, 193, 92, 0.1); animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .55; } }
+.row-actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
 .job .err { color: var(--bad); font-size: 12px; }
 .empty { color: var(--muted); padding: 40px; text-align: center; }
 
@@ -196,6 +197,21 @@ dialog::backdrop { background: rgba(4, 4, 8, 0.72); backdrop-filter: blur(6px); 
 .remote .switch { display: flex; align-items: center; gap: 10px; font-weight: 600; }
 .remote .actions { display: flex; gap: 8px; justify-content: flex-end; }
 
+.saved { width: min(900px, 94vw); }
+.saved .body { padding: 24px; display: flex; flex-direction: column; gap: 14px; }
+.saved h2 { margin: 0; font: 700 20px "Space Grotesk", Inter, sans-serif; }
+.saved p { margin: 0; color: var(--muted); }
+.saved .actions { display: flex; justify-content: flex-end; }
+.saved-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; max-height: 60vh; overflow: auto; padding: 2px; }
+.saved-item { position: relative; cursor: pointer; border-radius: 12px; overflow: hidden; border: 2px solid transparent; background: #000; transition: border-color .15s, transform .15s; }
+.saved-item:hover { transform: translateY(-2px); border-color: var(--line-strong); }
+.saved-item.on { border-color: var(--violet); box-shadow: 0 0 0 3px rgba(139, 123, 255, 0.25); }
+.saved-item img, .saved-item video, .saved-item .audio { width: 100%; aspect-ratio: 1; object-fit: cover; display: flex; align-items: center; justify-content: center; font-size: 30px; color: var(--muted); }
+.saved-item .tag { position: absolute; top: 5px; left: 5px; background: rgba(0, 0, 0, 0.7); color: #fff; padding: 1px 6px; border-radius: 6px; font-size: 10px; font-weight: 600; }
+.saved-item .x { position: absolute; top: 4px; right: 4px; background: rgba(0, 0, 0, 0.7); border: 0; color: #fff; border-radius: 6px; width: 22px; height: 22px; line-height: 20px; padding: 0; opacity: 0; transition: opacity .15s; }
+.saved-item:hover .x { opacity: 1; }
+.saved-item .name { font-size: 10px; color: var(--muted); padding: 4px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: rgba(18, 18, 26, 0.96); }
+
 table.spend { width: 100%; border-collapse: collapse; margin-bottom: 24px; }
 table.spend td, table.spend th { padding: 9px 10px; border-bottom: 1px solid var(--line); text-align: left; }
 table.spend th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
@@ -213,3 +229,6 @@ h3 { font: 700 16px "Space Grotesk", Inter, sans-serif; margin: 4px 0 10px; }
   .detail { grid-template-columns: 1fr; }
   .grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
 }
+
+/* Media elements must stay block-level: flex display on <img>/<video> can paint them black in Chromium. */
+img.thumb, video.thumb, .saved-item img, .saved-item video { display: block; }

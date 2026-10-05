@@ -45,6 +45,15 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `);
 
+// Columns added after the first release (reference library).
+for (const column of ["hidden INTEGER NOT NULL DEFAULT 0", "last_used_at TEXT"]) {
+  try {
+    db.exec(`ALTER TABLE assets ADD COLUMN ${column}`);
+  } catch {
+    // Already present.
+  }
+}
+
 export function now() {
   return new Date().toISOString();
 }

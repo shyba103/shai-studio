@@ -91,6 +91,7 @@ export function registerAsset(file: string, name: string, mimeHint: string, keep
   const existing = db.prepare("SELECT * FROM assets WHERE sha256 = ?").get(sha256) as AssetRow | undefined;
   if (existing && fs.existsSync(existing.path)) {
     if (!keepInPlace) fs.rmSync(file, { force: true });
+    db.prepare("UPDATE assets SET hidden = 0 WHERE id = ?").run(existing.id); // re-uploading brings it back to the library
     return existing;
   }
   const mime = mimeHint && mimeHint !== "application/octet-stream" ? mimeHint : mimeFor(name);

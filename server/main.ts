@@ -94,6 +94,21 @@ route("POST", /^\/api\/assets$/, async (req) => {
   return publicAsset(registerAsset(tmp, name, String(req.headers["content-type"] || "")));
 });
 
+// Reference library: everything uploaded before, newest / most recently used first.
+route("GET", /^\/api\/assets$/, (_req, _res, _p, url) => {
+  const kind = url.searchParams.get("kind");
+  const rows = db
+    .prepare(`SELECT * FROM assets WHERE hidden = 0 ${kind ? "AND kind = ?" : ""} ORDER BY COALESCE(last_used_at, created_at) DESC LIMIT 300`)
+    .all(...(kind ? [kind] : [])) as AssetRow[];
+  return { assets: rows.filter((a) => fs.existsSync(a.path)).map(publicAsset) };
+});
+
+// Removes a reference from the library view only; the file and past jobs are untouched.
+route("POST", /^\/api\/assets\/([\w-]+)\/hide$/, (_req, _res, [id]) => {
+  db.prepare("UPDATE assets SET hidden = 1 WHERE id = ?").run(id);
+  return { ok: true };
+});
+
 route("POST", /^\/api\/assets\/from-job$/, async (req) => {
   const { jobId, index = 0 } = await readJsonBody(req);
   const job = getJob(jobId);
