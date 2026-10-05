@@ -49,7 +49,13 @@ export async function falUpload(asset: AssetRow): Promise<string> {
     body: JSON.stringify({ content_type: asset.mime, file_name: asset.name }),
   });
   const data = await readJson(init);
-  if (!init.ok) throw new ProviderError(`fal upload init failed: ${errorMessage(init.status, data)}`);
+  if (!init.ok) {
+    const msg = errorMessage(init.status, data);
+    if (/exhausted balance|user is locked/i.test(msg)) {
+      throw new ProviderError("Your fal balance is empty — top up at fal.ai/dashboard/billing. Reference files are hosted through fal, so this blocks every model that uses references (not charged).");
+    }
+    throw new ProviderError(`fal upload init failed: ${msg}`);
+  }
   const put = await fetch(data.upload_url, {
     method: "PUT",
     headers: { "Content-Type": asset.mime },
@@ -62,7 +68,11 @@ export async function falUpload(asset: AssetRow): Promise<string> {
 async function falSubmit(endpoint: string, input: Record<string, unknown>): Promise<Submitted> {
   const res = await fetch(`${FAL_QUEUE}/${endpoint}`, { method: "POST", headers: falHeaders(), body: JSON.stringify(input) });
   const data = await readJson(res);
-  if (!res.ok) throw new ProviderError(`fal rejected the request: ${errorMessage(res.status, data)}`);
+  if (!res.ok) {
+    const msg = errorMessage(res.status, data);
+    if (/exhausted balance|user is locked/i.test(msg)) throw new ProviderError("Your fal balance is empty — top up at fal.ai/dashboard/billing (not charged).");
+    throw new ProviderError(`fal rejected the request: ${msg}`);
+  }
   return { requestId: data.request_id, meta: { endpoint, status_url: data.status_url, response_url: data.response_url } };
 }
 

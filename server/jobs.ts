@@ -114,7 +114,15 @@ let timer: NodeJS.Timeout | undefined;
 
 async function ensureUploaded(a: AssetRow) {
   if (a.remote_url) return a;
-  const remote = await uploadAsset(a);
+  // Uploading is safe to repeat, so ride out a brief network blip instead of failing the job.
+  let remote: string;
+  try {
+    remote = await uploadAsset(a);
+  } catch (err) {
+    if (!(err instanceof TypeError)) throw err; // fetch network errors are TypeErrors; provider refusals are not
+    await new Promise((r) => setTimeout(r, 2000));
+    remote = await uploadAsset(a);
+  }
   db.prepare("UPDATE assets SET remote_url = ? WHERE id = ?").run(remote, a.id);
   return { ...a, remote_url: remote };
 }
@@ -161,7 +169,10 @@ async function run(job: JobRow, fn: (j: JobRow) => Promise<void>) {
     const current = getJob(job.id);
     // A failure before the provider accepted the job costs nothing; after that, keep polling on transient errors.
     if (!current?.provider_request_id) {
-      updateJob(job.id, { status: "failed", error: message, finished_at: now() });
+      const friendly = /^fetch failed$/i.test(message)
+        ? "Network error before the job was sent — not charged. Click Reuse to try again."
+        : message;
+      updateJob(job.id, { status: "failed", error: friendly, finished_at: now() });
     } else if (current.status === "downloading") {
       updateJob(job.id, { status: "running", error: `Retrying download: ${message}` });
     } else {
