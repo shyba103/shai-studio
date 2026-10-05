@@ -575,7 +575,13 @@ async function boot() {
   $("#keys").innerHTML = [["fal", s.keys.fal], ["ModelArk", s.keys.modelark], ...(s.keys.evolink ? [["EvoLink", true]] : [])]
     .map(([n, ok]) => `<span class="badge ${ok ? "ok" : "missing"}" title="${ok ? "Key loaded" : `Add key to ${esc(s.envFile)} (no restart needed)`}">${n} ${ok ? "✓" : "✗"}</span>`).join("");
   for (const m of s.models) {
-    $("#model").add(new Option(`${m.kind === "video" ? "🎬" : "🖼"} ${m.label}`, m.id));
+    let group = [...$("#model").children].find((g) => g.label === m.group);
+    if (!group) {
+      group = document.createElement("optgroup");
+      group.label = m.group;
+      $("#model").append(group);
+    }
+    group.append(new Option(m.label, m.id));
     $("#filterModel").add(new Option(m.label, m.id));
   }
   renderBudget(s.budget);

@@ -29,6 +29,8 @@ export type ProviderCall =
 export type ModelDef = {
   id: string;
   label: string;
+  /** Menu section. */
+  group: string;
   kind: "image" | "video";
   provider: "fal" | "modelark" | "evolink";
   refs: { image?: number; video?: number; audio?: number };
@@ -132,7 +134,8 @@ function seedanceEstimate(provider: "modelark" | "fal") {
 
 const seedanceModelArk: ModelDef = {
   id: "seedance-2.5",
-  label: "Seedance 2.5 · ModelArk (direct)",
+  label: "Seedance 2.5 · ModelArk (no people · cheapest 2.5)",
+  group: "Video — references without people",
   kind: "video",
   provider: "modelark",
   refs: { image: 30, video: 10, audio: 10 },
@@ -178,6 +181,7 @@ const seedanceFal: ModelDef = {
   ...seedanceModelArk,
   id: "seedance-2.5-fal",
   label: "Seedance 2.5 · fal (fallback, ~2× price)",
+  group: "Video — references without people",
   provider: "fal",
   params: seedanceParams,
   refs: { image: 9, video: 3, audio: 3 },
@@ -235,7 +239,8 @@ function seedance20Rate(p: Params, refs: Refs) {
 
 const seedance20: ModelDef = {
   id: "seedance-2.0",
-  label: "Seedance 2.0 · ModelArk (direct)",
+  label: "Seedance 2.0 · ModelArk (no people · cheapest 2.0)",
+  group: "Video — references without people",
   kind: "video",
   provider: "modelark",
   refs: { image: 9, video: 3, audio: 3 },
@@ -286,7 +291,8 @@ const EVOLINK_PRICE = {
 
 const seedanceEvolink: ModelDef = {
   id: "seedance-2.5-evolink",
-  label: "Seedance 2.5 · EvoLink (human references)",
+  label: "Seedance 2.5 · EvoLink (people OK)",
+  group: "Video — people OK",
   kind: "video",
   provider: "evolink",
   refs: { image: 30, video: 10, audio: 10 },
@@ -354,7 +360,8 @@ const EVOLINK20_PRICE = {
 
 const seedance20Evolink: ModelDef = {
   id: "seedance-2.0-evolink",
-  label: "Seedance 2.0 · EvoLink (human references, cheaper)",
+  label: "Seedance 2.0 · EvoLink (people OK · cheaper)",
+  group: "Video — people OK",
   kind: "video",
   provider: "evolink",
   refs: { image: 9, video: 3, audio: 3 },
@@ -432,6 +439,7 @@ function gptImage(variant: "sunburst" | "flare"): ModelDef {
   return {
     id: `gpt-image-2.5-${variant}`,
     label: `GPT Image 2.5 ${variant[0].toUpperCase()}${variant.slice(1)} · fal`,
+    group: "Image",
     kind: "image",
     provider: "fal",
     refs: { image: 16 },
@@ -481,6 +489,7 @@ const NANO_PRICE: Record<string, number> = { "0.5K": 0.06, "1K": 0.08, "2K": 0.1
 const nanoBanana: ModelDef = {
   id: "nano-banana-2",
   label: "Nano Banana 2 · fal",
+  group: "Image",
   kind: "image",
   provider: "fal",
   refs: { image: 14 },
@@ -519,6 +528,7 @@ const nanoBanana: ModelDef = {
 const klingV3: ModelDef = {
   id: "kling-v3-pro",
   label: "Kling v3 Pro · fal",
+  group: "Video — people OK",
   kind: "video",
   provider: "fal",
   refs: { image: 2 },
@@ -553,7 +563,8 @@ const MINIMAX_PRICE: Record<string, number> = { "480P": 0.05, "768P": 0.08, "108
 
 const minimax: ModelDef = {
   id: "minimax-h3",
-  label: "MiniMax H3 · fal",
+  label: "MiniMax H3 · fal (cheapest)",
+  group: "Video — people OK",
   kind: "video",
   provider: "fal",
   refs: { image: 9, video: 3, audio: 3 },
@@ -633,6 +644,7 @@ function minimaxMode(p: Params, refs: Refs) {
 const topaz: ModelDef = {
   id: "topaz-upscale",
   label: "Topaz Video Upscale · fal",
+  group: "Tools",
   kind: "video",
   provider: "fal",
   refs: { video: 1 },
@@ -690,7 +702,14 @@ function topazFactor(target: string, shortSide: number) {
 }
 
 // Order = menu order. GPT Image is the owner's preferred image model.
-export const MODELS: ModelDef[] = [seedanceModelArk, seedance20, gptImage("sunburst"), gptImage("flare"), minimax, klingV3, nanoBanana, topaz, seedanceEvolink, seedance20Evolink, seedanceFal];
+// Menu order. The owner mostly shoots people, so Seedance through EvoLink (which accepts them) is the default,
+// followed by the cheaper MiniMax and Kling; ModelArk's cheaper Seedance is kept for references without people.
+export const MODELS: ModelDef[] = [
+  seedance20Evolink, seedanceEvolink, minimax, klingV3,
+  seedance20, seedanceModelArk, seedanceFal,
+  gptImage("sunburst"), gptImage("flare"), nanoBanana,
+  topaz,
+];
 
 export function getModel(id: string) {
   const m = MODELS.find((x) => x.id === id);
