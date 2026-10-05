@@ -21,15 +21,17 @@ export type JobRequest = {
   draft_of?: string;
 };
 
-const DRAFT_TTL_MS = 7 * 24 * 3600 * 1000;
 
 /** Turns a "final from draft" request into a regular request priced at 1080p with the draft's settings. */
 function expandDraft(req: JobRequest): JobRequest & { draftTaskId?: string } {
   if (!req.draft_of) return req;
   const draft = getJob(req.draft_of);
-  if (!draft || draft.model !== "seedance-2.5" || !JSON.parse(draft.params).draft) throw new Error("Not a Seedance draft job");
+  const ttlHours = draft ? getModel(draft.model).draftTtlHours : undefined;
+  if (!draft || !ttlHours || !JSON.parse(draft.params).draft) throw new Error("Not a Seedance draft job");
   if (draft.status !== "done" || !draft.provider_request_id) throw new Error("The draft has not finished yet");
-  if (Date.now() - Date.parse(draft.created_at) > DRAFT_TTL_MS) throw new Error("Drafts can only be finalized within 7 days");
+  if (Date.now() - Date.parse(draft.finished_at ?? draft.created_at) > ttlHours * 3600 * 1000) {
+    throw new Error(`This draft expired — finals must be rendered within ${ttlHours >= 48 ? `${ttlHours / 24} days` : `${ttlHours} hours`}`);
+  }
   const params = { ...JSON.parse(draft.params), resolution: "1080p", draft: false };
   return { model: draft.model, params, refs: JSON.parse(draft.refs), prompts: [draft.prompt], count: 1, parent_id: draft.id, draftTaskId: draft.provider_request_id };
 }

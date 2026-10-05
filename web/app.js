@@ -340,7 +340,7 @@ for (const dlg of document.querySelectorAll("dialog")) {
   dlg.addEventListener("close", () => dlg.querySelectorAll("video").forEach((v) => v.pause()));
 }
 
-const isDraft = (j) => j.model === "seedance-2.5" && j.params.draft && j.status === "done";
+const isDraft = (j) => j.params.draft && j.status === "done";
 
 async function detailAction(act, j) {
   const dlg = $("#detail");

@@ -34,6 +34,8 @@ export type ModelDef = {
   refs: { image?: number; video?: number; audio?: number };
   params: ParamSpec[];
   note?: string;
+  /** Set on models with a `draft` param: how long a finished draft can still be rendered as a final. */
+  draftTtlHours?: number;
   /** Throws on invalid combinations so nothing is sent (or charged) for a bad request. */
   validate?(p: Params, refs: Refs): void;
   estimate(p: Params, refs: Refs): Estimate;
@@ -133,6 +135,7 @@ const seedanceModelArk: ModelDef = {
   provider: "modelark",
   refs: { image: 30, video: 10, audio: 10 },
   params: seedanceArkParams,
+  draftTtlHours: 7 * 24,
   note: "Cheapest route, native 1080p (10-bit HEVC). Refer to refs in the prompt as @Image 1, @Video 1, @Audio 1.",
   validate: seedanceValidate,
   estimate: seedanceEstimate("modelark"),
@@ -288,7 +291,9 @@ const seedanceEvolink: ModelDef = {
   params: [
     ...seedanceParams.filter((p) => p.key !== "seed"),
     { key: "content_filter", label: "Content filter", type: "boolean", default: true, help: "off = fewer refusals, +10% price" },
+    { key: "draft", label: "Draft (480p preview)", type: "boolean", default: false, help: "cheap 480p preview; Final 1080p renders the same take (within 24 h)" },
   ],
+  draftTtlHours: 24,
   note: "Same Seedance 2.5 through EvoLink — try this when ModelArk refuses a reference with a person. Needs EVOLINK_API_KEY.",
   validate: seedanceValidate,
   estimate(p, refs) {
@@ -312,6 +317,9 @@ const seedanceEvolink: ModelDef = {
       generate_audio: p.generate_audio,
       content_filter: p.content_filter,
     };
+    // Final render of a draft: EvoLink reuses everything from the draft task and accepts no other fields.
+    if (p.draft_task_id) return { provider: "evolink", body: { model: "seedance-2.5-draft-to-video", source_task_id: p.draft_task_id } };
+    if (p.draft) body.draft = true;
     const hasRefs = refs.image.length + refs.video.length + refs.audio.length > 0;
     if (!hasRefs) return { provider: "evolink", body: { ...body, model: "seedance-2.5-text-to-video" } };
     if (p.image_role !== "reference") {

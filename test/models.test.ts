@@ -144,3 +144,13 @@ test("EvoLink reports the exact cost it billed", () => {
   const m = getModel("seedance-2.5-evolink");
   assert.equal(m.actualCost!({ usage: { cost: { usd: 0.55 } } }, {}, refs()), 0.55);
 });
+
+test("EvoLink draft and draft-to-video requests", () => {
+  const m = getModel("seedance-2.5-evolink");
+  assert.equal(m.draftTtlHours, 24);
+  assert.throws(() => m.validate!(normalizeParams(m, { draft: true }), refs()), /always 480p/);
+  const draft = m.build("x", normalizeParams(m, { draft: true, resolution: "480p" }), refs({ image: [asset("image")] })) as any;
+  assert.equal(draft.body.draft, true);
+  const final = m.build("x", { ...normalizeParams(m, {}), draft_task_id: "task-1" }, refs({ image: [asset("image")] })) as any;
+  assert.deepEqual(final.body, { model: "seedance-2.5-draft-to-video", source_task_id: "task-1" });
+});
