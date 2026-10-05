@@ -471,6 +471,7 @@ $("#assistBtn").onclick = async () => {
     $("#prompt").value = r.prompt;
     $("#shotList").checked = false;
     $("#assistUndo").hidden = false;
+    $("#assistUndo").textContent = "↩ Back to my text";
     $("#assistNote").textContent = `written for ${state.model.label.split(" · ")[0]} · ${usd(r.cost)}`;
     renderBudget(r.budget);
     refreshEstimate();
@@ -480,9 +481,23 @@ $("#assistBtn").onclick = async () => {
   btn.disabled = false;
   btn.textContent = "✨ Write English prompt";
 };
+// Clearing keeps the text one click away, so an accidental clear is not a loss.
+$("#clearPrompt").onclick = () => {
+  const text = $("#prompt").value;
+  if (!text) return;
+  beforeAssist = text;
+  $("#prompt").value = "";
+  $("#assistUndo").hidden = false;
+  $("#assistUndo").textContent = "↩ Restore text";
+  $("#assistNote").textContent = "";
+  $("#prompt").focus();
+  refreshEstimate();
+};
+
 $("#assistUndo").onclick = () => {
   if (beforeAssist != null) $("#prompt").value = beforeAssist;
   $("#assistUndo").hidden = true;
+  $("#assistUndo").textContent = "↩ Back to my text";
   $("#assistNote").textContent = "";
   refreshEstimate();
 };

@@ -261,3 +261,5 @@ img.thumb, video.thumb, .saved-item img, .saved-item video { display: block; }
 }
 .people-note[hidden] { display: none; }
 .people-note .ghost { color: var(--text); white-space: nowrap; }
+
+#clearPrompt { margin-left: auto; }
