@@ -139,3 +139,8 @@ test("EvoLink Seedance builds per-mode model ids and per-second prices", () => {
   assert.equal(call.body.quality, "480p");
   assert.equal((m.build("x", p, refs()) as any).body.model, "seedance-2.5-text-to-video");
 });
+
+test("EvoLink reports the exact cost it billed", () => {
+  const m = getModel("seedance-2.5-evolink");
+  assert.equal(m.actualCost!({ usage: { cost: { usd: 0.55 } } }, {}, refs()), 0.55);
+});

@@ -328,6 +328,10 @@ const seedanceEvolink: ModelDef = {
       },
     };
   },
+  actualCost(result) {
+    const usd = result?.usage?.cost?.usd;
+    return typeof usd === "number" ? usd : undefined;
+  },
 };
 
 // ---------- GPT Image 2.5 (fal; per-image price by size × quality) ----------
