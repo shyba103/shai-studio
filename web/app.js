@@ -282,7 +282,7 @@ function mediaTag(o, attrs = "") {
 
 const ACTIVE = ["queued", "submitting", "running", "downloading"];
 // Seedance through ModelArk / fal refuses references with realistic people; EvoLink's route accepts them.
-const faceBlocked = (j) => j.status === "failed" && j.model.startsWith("seedance") && j.model !== "seedance-2.5-evolink" && /real person|realistic faces|likeness/i.test(j.error || "");
+const faceBlocked = (j) => j.status === "failed" && j.model.startsWith("seedance") && !j.model.endsWith("-evolink") && /real person|realistic faces|likeness/i.test(j.error || "");
 
 function renderJobs() {
   const active = state.jobs.filter((j) => ACTIVE.includes(j.status)).length;
@@ -310,7 +310,9 @@ function renderJobs() {
     $("#queue").querySelectorAll(".evolink").forEach((b) => (b.onclick = async () => {
       try {
         const j = await api(`/api/jobs/${b.dataset.id}`);
-        await detailAction("rerun", { ...j, model: "seedance-2.5-evolink", params: { ...j.params, draft: false } });
+        // Keep the same Seedance generation the request was made for (2.0 stays 2.0, which is also cheaper).
+        const target = j.model === "seedance-2.0" ? "seedance-2.0-evolink" : "seedance-2.5-evolink";
+        await detailAction("rerun", { ...j, model: target, params: { ...j.params, draft: false } });
       } catch (e) { alert(e.message); }
     }));
     $("#queue").querySelectorAll(".reuse").forEach((b) => (b.onclick = async () => {

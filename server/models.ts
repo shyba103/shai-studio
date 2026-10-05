@@ -344,6 +344,51 @@ const seedanceEvolink: ModelDef = {
   },
 };
 
+// ---------- Seedance 2.0 via EvoLink (cheaper route for shots with human references) ----------
+// Per second: standard 480p .093 / 720p .199 / 1080p .497 (with video input .057 / .121 / .302, input seconds billed too).
+// Fast (≤720p) listed at .074 / .161; EvoLink runs time-limited discounts below that, so this is an upper estimate.
+const EVOLINK20_PRICE = {
+  standard: { novideo: { "480p": 0.093, "720p": 0.199, "1080p": 0.497 }, video: { "480p": 0.057, "720p": 0.121, "1080p": 0.302 } },
+  fast: { novideo: { "480p": 0.074, "720p": 0.161, "1080p": NaN }, video: { "480p": 0.045, "720p": 0.098, "1080p": NaN } },
+} as const;
+
+const seedance20Evolink: ModelDef = {
+  id: "seedance-2.0-evolink",
+  label: "Seedance 2.0 · EvoLink (human references, cheaper)",
+  kind: "video",
+  provider: "evolink",
+  refs: { image: 9, video: 3, audio: 3 },
+  params: [
+    { key: "variant", label: "Variant", type: "select", options: ["standard", "fast"], default: "standard", help: "fast = cheaper, up to 720p" },
+    ...seedanceParams.filter((p) => p.key !== "seed").map((p) => (p.key === "duration" ? { ...p, max: 15 } : p)),
+    { key: "content_filter", label: "Content filter", type: "boolean", default: true, help: "off = fewer refusals, +10% price" },
+  ],
+  note: "Seedance 2.0 through EvoLink — accepts people in references at about half the 2.5 price. Needs EVOLINK_API_KEY.",
+  validate(p, refs) {
+    if (p.variant === "fast" && p.resolution === "1080p") throw new Error("Seedance 2.0 Fast goes up to 720p — pick 720p or variant standard");
+    seedanceValidate(p, refs);
+  },
+  estimate(p, refs) {
+    const hasVideo = refs.video.length > 0;
+    const table = EVOLINK20_PRICE[p.variant as "standard" | "fast"][hasVideo ? "video" : "novideo"];
+    const rate = table[p.resolution as "480p" | "720p" | "1080p"] * (p.content_filter ? 1 : 1.1);
+    const inputSeconds = refs.video.reduce((sum, v) => sum + (v.duration ?? 15), 0);
+    return {
+      usd: rate * (p.duration + inputSeconds),
+      approx: true,
+      lines: [`${p.duration}s${hasVideo ? ` + ${inputSeconds}s input video` : ""} × $${rate.toFixed(3)}/s (${p.variant}, ${p.resolution}${p.content_filter ? "" : ", filter off"})`],
+      warnings: [],
+    };
+  },
+  build(prompt, p, refs) {
+    // Same request shape as 2.5; only the model family differs.
+    const call = seedanceEvolink.build(prompt, { ...p, draft: false }, refs) as { provider: "evolink"; body: Record<string, unknown> };
+    const family = p.variant === "fast" ? "seedance-2.0-fast" : "seedance-2.0";
+    return { provider: "evolink", body: { ...call.body, model: String(call.body.model).replace("seedance-2.5", family) } };
+  },
+  actualCost: (result) => (typeof result?.usage?.cost?.usd === "number" ? result.usage.cost.usd : undefined),
+};
+
 // ---------- GPT Image 2.5 (fal; per-image price by size × quality) ----------
 
 const GPT_QUALITIES = ["low", "medium", "high", "xhigh", "max"];
@@ -645,7 +690,7 @@ function topazFactor(target: string, shortSide: number) {
 }
 
 // Order = menu order. GPT Image is the owner's preferred image model.
-export const MODELS: ModelDef[] = [seedanceModelArk, seedance20, gptImage("sunburst"), gptImage("flare"), minimax, klingV3, nanoBanana, topaz, seedanceEvolink, seedanceFal];
+export const MODELS: ModelDef[] = [seedanceModelArk, seedance20, gptImage("sunburst"), gptImage("flare"), minimax, klingV3, nanoBanana, topaz, seedanceEvolink, seedance20Evolink, seedanceFal];
 
 export function getModel(id: string) {
   const m = MODELS.find((x) => x.id === id);

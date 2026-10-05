@@ -154,3 +154,15 @@ test("EvoLink draft and draft-to-video requests", () => {
   const final = m.build("x", { ...normalizeParams(m, {}), draft_task_id: "task-1" }, refs({ image: [asset("image")] })) as any;
   assert.deepEqual(final.body, { model: "seedance-2.5-draft-to-video", source_task_id: "task-1" });
 });
+
+test("EvoLink Seedance 2.0 uses the 2.0 model family and prices", () => {
+  const m = getModel("seedance-2.0-evolink");
+  const p = normalizeParams(m, { resolution: "1080p", duration: 5 });
+  close(m.estimate(p, refs()).usd, 2.485);
+  const call = m.build("x", p, refs({ image: [asset("image")] })) as any;
+  assert.equal(call.body.model, "seedance-2.0-reference-to-video");
+  assert.equal(call.body.draft, undefined);
+  const fast = normalizeParams(m, { variant: "fast", resolution: "720p" });
+  assert.equal((m.build("x", fast, refs()) as any).body.model, "seedance-2.0-fast-text-to-video");
+  assert.throws(() => m.validate!(normalizeParams(m, { variant: "fast" }), refs()), /up to 720p/);
+});
