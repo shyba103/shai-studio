@@ -117,6 +117,19 @@ function renderParams() {
   }
 }
 
+// ModelArk and fal refuse Seedance references that show realistic people; say so before a failed attempt,
+// with a one-click switch to the EvoLink route of the same Seedance version.
+const PEOPLE_ROUTE = { "seedance-2.5": "seedance-2.5-evolink", "seedance-2.0": "seedance-2.0-evolink", "seedance-2.5-fal": "seedance-2.5-evolink" };
+function renderPeopleNote() {
+  const box = $("#peopleNote");
+  const target = PEOPLE_ROUTE[state.model?.id];
+  const hasVisual = state.refs.some((a) => a.kind === "image" || a.kind === "video");
+  box.hidden = !(target && hasVisual && state.models.some((m) => m.id === target));
+  if (box.hidden) return;
+  box.innerHTML = `People in the reference? This route blocks realistic faces. <button class="ghost" id="peopleSwitch">Switch to EvoLink</button>`;
+  $("#peopleSwitch").onclick = () => selectModel(target, { ...state.values, draft: false });
+}
+
 // Frame mode: images are a start frame (+ optional end frame) rather than @Image references.
 // Kling always works this way; Seedance / MiniMax do when "Images as" is first_frame or first_last.
 function frameMode() {
@@ -161,6 +174,7 @@ function renderRefs() {
     };
     $("#refs").append(swap);
   }
+  renderPeopleNote();
   const hint = frameMode() === 2 ? "Drop a start frame, then an optional end frame" : frameMode() === 1 ? "Drop the start frame" : "Drop images / videos / audio";
   $("#dropText").textContent = hint;
 }

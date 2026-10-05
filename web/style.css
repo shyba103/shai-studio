@@ -254,3 +254,10 @@ img.thumb, video.thumb, .saved-item img, .saved-item video { display: block; }
 .ref-btn:hover { border-color: var(--violet); background: rgba(139, 123, 255, 0.1); }
 .ref-btn .ico { font-size: 13px; opacity: .8; }
 .drop-hint { padding: 6px 8px 8px; }
+
+.people-note {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: -4px 0 14px; padding: 9px 12px;
+  font-size: 12px; color: var(--warn); background: rgba(255, 193, 92, 0.08); border: 1px solid rgba(255, 193, 92, 0.3); border-radius: 10px;
+}
+.people-note[hidden] { display: none; }
+.people-note .ghost { color: var(--text); white-space: nowrap; }
