@@ -47,7 +47,8 @@ export const config = {
 
 // Keys are re-read when ~/Studio/.env changes, so pasting a key takes effect without a restart.
 let envCache = { mtimeMs: 0, values: {} as Record<string, string> };
-export function secret(name: "FAL_KEY" | "ARK_API_KEY"): string | undefined {
+export type SecretName = "FAL_KEY" | "ARK_API_KEY" | "EVOLINK_API_KEY";
+export function secret(name: SecretName): string | undefined {
   try {
     const { mtimeMs } = fs.statSync(paths.env);
     if (mtimeMs !== envCache.mtimeMs) envCache = { mtimeMs, values: parseEnvFile(paths.env) };

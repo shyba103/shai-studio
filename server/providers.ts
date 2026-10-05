@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { config, secret } from "./config.ts";
+import { config, secret, type SecretName } from "./config.ts";
 import type { AssetRow } from "./db.ts";
 import type { ProviderCall } from "./models.ts";
 
@@ -12,7 +12,7 @@ export type Submitted = { requestId: string; meta: Record<string, unknown> };
 
 export class ProviderError extends Error {}
 
-function requireKey(name: "FAL_KEY" | "ARK_API_KEY") {
+function requireKey(name: SecretName) {
   const key = secret(name);
   if (!key) throw new ProviderError(`${name} is not set — paste it into ~/Studio/.env`);
   return key;
@@ -140,6 +140,47 @@ async function arkPoll(requestId: string): Promise<PollResult> {
   }
 }
 
+// ---------------- EvoLink (Seedance reseller; tried for shots with human references) ----------------
+
+const EVOLINK = "https://api.evolink.ai/v1";
+const evolinkHeaders = () => ({ Authorization: `Bearer ${requireKey("EVOLINK_API_KEY")}`, "Content-Type": "application/json" });
+const FACE_HINT = "this provider also refused the human reference (not charged). Use Kling v3 Pro or MiniMax H3 for this shot.";
+
+async function evolinkSubmit(body: Record<string, unknown>): Promise<Submitted> {
+  const res = await fetch(`${EVOLINK}/videos/generations`, { method: "POST", headers: evolinkHeaders(), body: JSON.stringify(body) });
+  const data = await readJson(res);
+  if (!res.ok || !data.id) {
+    const msg = errorMessage(res.status, data);
+    throw new ProviderError(`EvoLink rejected the request: ${msg}${/real person|real human|likeness|face/i.test(msg) ? ` — ${FACE_HINT}` : ""}`);
+  }
+  return { requestId: data.id, meta: { model: body.model } };
+}
+
+/** The docs don't pin down where result URLs live, so accept the known shapes and fall back to any media URL. */
+function evolinkVideoUrl(data: any): string | undefined {
+  const direct = data?.results?.[0] ?? data?.result?.video_url ?? data?.result?.url ?? data?.video_url ?? data?.data?.video_url;
+  if (typeof direct === "string") return direct;
+  if (typeof direct?.url === "string") return direct.url;
+  const found = JSON.stringify(data).match(/https?:[^"\\]+\.(?:mp4|mov)[^"\\]*/);
+  return found?.[0];
+}
+
+async function evolinkPoll(requestId: string): Promise<PollResult> {
+  const res = await fetch(`${EVOLINK}/tasks/${encodeURIComponent(requestId)}`, { headers: evolinkHeaders() });
+  const data = await readJson(res);
+  if (!res.ok) return { state: "failed", error: `EvoLink status: ${errorMessage(res.status, data)}` };
+  if (data.status === "completed") {
+    const videoUrl = evolinkVideoUrl(data);
+    if (!videoUrl) return { state: "failed", error: "EvoLink finished without a video URL", result: data };
+    return { state: "done", outputs: [{ url: videoUrl, kind: "video" }], result: data };
+  }
+  if (data.status === "failed") {
+    const msg = data.error?.message ?? data.error?.code ?? "EvoLink task failed";
+    return { state: "failed", error: `EvoLink: ${msg}${/real person|real human|likeness|face/i.test(String(msg)) ? ` — ${FACE_HINT}` : ""}`, result: data };
+  }
+  return { state: "pending" };
+}
+
 // ---------------- mock (STUDIO_MOCK=1: exercises the whole pipeline without network or cost) ----------------
 
 const mockStarted = new Map<string, number>();
@@ -167,14 +208,16 @@ export async function uploadAsset(asset: AssetRow) {
 
 export async function submit(call: ProviderCall): Promise<Submitted> {
   if (config.mock) return mockSubmit(call);
-  return call.provider === "fal" ? falSubmit(call.endpoint, call.input) : arkSubmit(call.body);
+  if (call.provider === "fal") return falSubmit(call.endpoint, call.input);
+  return call.provider === "evolink" ? evolinkSubmit(call.body) : arkSubmit(call.body);
 }
 
 export async function poll(provider: string, requestId: string, meta: Record<string, unknown>): Promise<PollResult> {
   if (config.mock || meta.mock) return mockPoll(requestId, meta);
-  return provider === "fal" ? falPoll(meta) : arkPoll(requestId);
+  if (provider === "fal") return falPoll(meta);
+  return provider === "evolink" ? evolinkPoll(requestId) : arkPoll(requestId);
 }
 
 export function keyStatus() {
-  return { fal: Boolean(secret("FAL_KEY")), modelark: Boolean(secret("ARK_API_KEY")) };
+  return { fal: Boolean(secret("FAL_KEY")), modelark: Boolean(secret("ARK_API_KEY")), evolink: Boolean(secret("EVOLINK_API_KEY")) };
 }

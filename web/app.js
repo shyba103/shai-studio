@@ -463,7 +463,7 @@ async function boot() {
   const s = await api("/api/state");
   state.models = s.models;
   $("#mockBadge").hidden = !s.mock;
-  $("#keys").innerHTML = [["fal", s.keys.fal], ["ModelArk", s.keys.modelark]]
+  $("#keys").innerHTML = [["fal", s.keys.fal], ["ModelArk", s.keys.modelark], ...(s.keys.evolink ? [["EvoLink", true]] : [])]
     .map(([n, ok]) => `<span class="badge ${ok ? "ok" : "missing"}" title="${ok ? "Key loaded" : `Add key to ${esc(s.envFile)} (no restart needed)`}">${n} ${ok ? "✓" : "✗"}</span>`).join("");
   for (const m of s.models) {
     $("#model").add(new Option(`${m.kind === "video" ? "🎬" : "🖼"} ${m.label}`, m.id));

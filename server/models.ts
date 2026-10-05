@@ -23,13 +23,14 @@ export type Estimate = { usd: number; approx: boolean; lines: string[]; warnings
 
 export type ProviderCall =
   | { provider: "fal"; endpoint: string; input: Record<string, unknown> }
-  | { provider: "modelark"; body: Record<string, unknown> };
+  | { provider: "modelark"; body: Record<string, unknown> }
+  | { provider: "evolink"; body: Record<string, unknown> };
 
 export type ModelDef = {
   id: string;
   label: string;
   kind: "image" | "video";
-  provider: "fal" | "modelark";
+  provider: "fal" | "modelark" | "evolink";
   refs: { image?: number; video?: number; audio?: number };
   params: ParamSpec[];
   note?: string;
@@ -268,6 +269,64 @@ const seedance20: ModelDef = {
   actualCost(result, p, refs) {
     const tokens = result?.usage?.total_tokens ?? result?.usage?.completion_tokens;
     return typeof tokens === "number" ? (tokens * seedance20Rate(p, refs)) / 1e6 : undefined;
+  },
+};
+
+// ---------- Seedance 2.5 via EvoLink (per second; for shots with realistic human references) ----------
+// EvoLink documents "AIGC realistic human materials" support, which ModelArk and fal refuse.
+const EVOLINK_PRICE = {
+  novideo: { "480p": 0.138, "720p": 0.296, "1080p": 0.739 },
+  video: { "480p": 0.084, "720p": 0.18, "1080p": 0.45 },
+} as const;
+
+const seedanceEvolink: ModelDef = {
+  id: "seedance-2.5-evolink",
+  label: "Seedance 2.5 · EvoLink (human references)",
+  kind: "video",
+  provider: "evolink",
+  refs: { image: 30, video: 10, audio: 10 },
+  params: [
+    ...seedanceParams.filter((p) => p.key !== "seed"),
+    { key: "content_filter", label: "Content filter", type: "boolean", default: true, help: "off = fewer refusals, +10% price" },
+  ],
+  note: "Same Seedance 2.5 through EvoLink — try this when ModelArk refuses a reference with a person. Needs EVOLINK_API_KEY.",
+  validate: seedanceValidate,
+  estimate(p, refs) {
+    const hasVideo = refs.video.length > 0;
+    const rate = EVOLINK_PRICE[hasVideo ? "video" : "novideo"][p.resolution as "480p" | "720p" | "1080p"] * (p.content_filter ? 1 : 1.1);
+    const inputSeconds = refs.video.reduce((sum, v) => sum + (v.duration ?? 15), 0);
+    const usd = rate * (p.duration + inputSeconds);
+    return {
+      usd,
+      approx: true,
+      lines: [`${p.duration}s${hasVideo ? ` + ${inputSeconds}s input video` : ""} × $${rate.toFixed(3)}/s (${p.resolution}${p.content_filter ? "" : ", filter off"})`],
+      warnings: [],
+    };
+  },
+  build(prompt, p, refs) {
+    const body: Record<string, unknown> = {
+      prompt,
+      duration: p.duration,
+      quality: p.resolution,
+      aspect_ratio: p.ratio,
+      generate_audio: p.generate_audio,
+      content_filter: p.content_filter,
+    };
+    const hasRefs = refs.image.length + refs.video.length + refs.audio.length > 0;
+    if (!hasRefs) return { provider: "evolink", body: { ...body, model: "seedance-2.5-text-to-video" } };
+    if (p.image_role !== "reference") {
+      return { provider: "evolink", body: { ...body, model: "seedance-2.5-image-to-video", image_urls: refs.image.map(url) } };
+    }
+    return {
+      provider: "evolink",
+      body: {
+        ...body,
+        model: "seedance-2.5-reference-to-video",
+        ...(refs.image.length ? { image_urls: refs.image.map(url) } : {}),
+        ...(refs.video.length ? { video_urls: refs.video.map(url) } : {}),
+        ...(refs.audio.length ? { audio_urls: refs.audio.map(url) } : {}),
+      },
+    };
   },
 };
 
@@ -571,7 +630,7 @@ function topazFactor(target: string, shortSide: number) {
 }
 
 // Order = menu order. GPT Image is the owner's preferred image model.
-export const MODELS: ModelDef[] = [seedanceModelArk, seedance20, gptImage("sunburst"), gptImage("flare"), minimax, klingV3, nanoBanana, topaz, seedanceFal];
+export const MODELS: ModelDef[] = [seedanceModelArk, seedance20, gptImage("sunburst"), gptImage("flare"), minimax, klingV3, nanoBanana, topaz, seedanceEvolink, seedanceFal];
 
 export function getModel(id: string) {
   const m = MODELS.find((x) => x.id === id);

@@ -127,3 +127,15 @@ test("GPT Image size labels match the real orientation; old names still work", (
   assert.equal(tall.input.image_size, "portrait_16_9");
   assert.equal(normalizeParams(m, { size: "portrait_16_9" }).size, "9:16 vertical");
 });
+
+test("EvoLink Seedance builds per-mode model ids and per-second prices", () => {
+  const m = getModel("seedance-2.5-evolink");
+  const p = normalizeParams(m, { resolution: "480p", duration: 4 });
+  close(m.estimate(p, refs()).usd, 0.552);
+  const call = m.build("x @Image 1", p, refs({ image: [asset("image")] })) as any;
+  assert.equal(call.provider, "evolink");
+  assert.equal(call.body.model, "seedance-2.5-reference-to-video");
+  assert.deepEqual(call.body.image_urls, ["https://cdn.test/image"]);
+  assert.equal(call.body.quality, "480p");
+  assert.equal((m.build("x", p, refs()) as any).body.model, "seedance-2.5-text-to-video");
+});

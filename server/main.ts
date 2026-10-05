@@ -309,7 +309,7 @@ function listen() {
       const keys = keyStatus();
       console.log(`Shai Studio running at http://localhost:${config.port}${config.mock ? "  [MOCK MODE — no API calls, no cost]" : ""}`);
       console.log(`Library: ${paths.library} · copies in ${paths.downloads}`);
-      console.log(`Keys (${paths.env}, picked up live): fal ${keys.fal ? "✓" : "✗ missing"} · ModelArk ${keys.modelark ? "✓" : "✗ missing"}`);
+      console.log(`Keys (${paths.env}, picked up live): fal ${keys.fal ? "✓" : "✗ missing"} · ModelArk ${keys.modelark ? "✓" : "✗ missing"} · EvoLink ${keys.evolink ? "✓" : "– (optional)"}`);
     });
   if (server.listening) {
     server.close(start);
