@@ -112,7 +112,10 @@ async function arkSubmit(body: Record<string, unknown>): Promise<Submitted> {
     const hint = /real person|real human|face/i.test(msg)
       ? " — Seedance blocks realistic faces in reference images on every API route (not charged). Use Kling v3 Pro or MiniMax H3 for this shot."
       : "";
-    throw new ProviderError(`ModelArk rejected the request: ${msg}${hint}`);
+    const activation = /has not activated the model/i.test(msg)
+      ? " — this model is not switched on in your ModelArk account yet (not charged). Console → Model activation → Media → Activate."
+      : "";
+    throw new ProviderError(`ModelArk rejected the request: ${msg}${hint}${activation}`);
   }
   return { requestId: data.id, meta: { model: body.model ?? config.arkSeedanceModel } };
 }
