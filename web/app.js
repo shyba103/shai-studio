@@ -452,6 +452,79 @@ async function detailAction(act, j) {
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
+// ---------------- @ mentions ----------------
+// Typing @ in the prompt lists the attached references (with thumbnails); picking one inserts its label.
+
+const mention = { open: false, start: 0, items: [], index: 0 };
+
+function mentionCandidates(query) {
+  const labels = refLabels();
+  return state.refs
+    .map((a, i) => ({ a, label: labels[i] }))
+    .filter(({ a, label }) => !a.uploading && label.startsWith("@") && label.toLowerCase().replace(/\s/g, "").includes(query.toLowerCase().replace(/\s/g, "")));
+}
+
+function closeMention() {
+  mention.open = false;
+  $("#mention").hidden = true;
+}
+
+function renderMention() {
+  const box = $("#mention");
+  box.hidden = false;
+  box.innerHTML = mention.items.length ? mention.items.map(({ a, label }, i) => `
+    <div class="mention-item ${i === mention.index ? "on" : ""}" data-i="${i}">
+      ${a.kind === "image" ? `<img src="${a.url}">` : a.kind === "video" ? `<video src="${a.url}#t=0.5" muted preload="metadata"></video>` : `<span class="audio">♪</span>`}
+      <b>${esc(label)}</b><span class="name">${esc(a.name)}</span>
+    </div>`).join("")
+    : `<div class="mention-empty">${state.refs.length ? "These images are start / end frames — no @ label needed." : "No references yet — add one below, then type @."}</div>`;
+  box.querySelectorAll(".mention-item").forEach((el) => (el.onmousedown = (e) => { e.preventDefault(); pickMention(Number(el.dataset.i)); }));
+}
+
+function updateMention() {
+  const t = $("#prompt");
+  const before = t.value.slice(0, t.selectionStart);
+  const m = before.match(/@([A-Za-z]*\s?\d*)$/);
+  if (!m) return closeMention();
+  if (!mention.open) mention.index = 0; // each new @ starts on the first reference
+  mention.open = true;
+  mention.start = before.length - m[0].length;
+  mention.items = mentionCandidates(m[1]);
+  mention.index = Math.min(mention.index, Math.max(0, mention.items.length - 1));
+  renderMention();
+}
+
+function pickMention(i) {
+  const item = mention.items[i];
+  if (!item) return closeMention();
+  const t = $("#prompt");
+  const end = t.selectionStart;
+  const insert = `${item.label} `;
+  t.value = t.value.slice(0, mention.start) + insert + t.value.slice(end);
+  t.selectionStart = t.selectionEnd = mention.start + insert.length;
+  closeMention();
+  t.focus();
+  refreshEstimate();
+}
+
+$("#prompt").addEventListener("input", updateMention);
+$("#prompt").addEventListener("click", updateMention);
+$("#prompt").addEventListener("blur", () => setTimeout(closeMention, 150));
+$("#prompt").addEventListener("keydown", (e) => {
+  if (!mention.open) return;
+  if (e.key === "Escape") return e.preventDefault(), closeMention();
+  if (!mention.items.length) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const n = mention.items.length;
+    mention.index = (mention.index + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
+    renderMention();
+  } else if (e.key === "Enter" || e.key === "Tab") {
+    e.preventDefault();
+    pickMention(mention.index);
+  }
+});
+
 // ---------------- prompt assistant ----------------
 
 let beforeAssist = null;
