@@ -173,6 +173,10 @@ async function evolinkSubmit(body: Record<string, unknown>): Promise<Submitted> 
   const data = await readJson(res);
   if (!res.ok || !data.id) {
     const msg = errorMessage(res.status, data);
+    const balance = msg.match(/Account balance: [^;]+; this request is estimated at [^(]+\(≈\$[\d.]+\)/);
+    if (res.status === 402 || /insufficient account balance/i.test(msg)) {
+      throw new ProviderError(`Your EvoLink balance is too low for this request (not charged). ${balance ? `${balance[0]}. ` : ""}Top up at evolink.ai/dashboard/credits, then click Reuse.`);
+    }
     throw new ProviderError(`EvoLink rejected the request: ${msg}${/real person|real human|likeness|face/i.test(msg) ? ` — ${FACE_HINT}` : ""}`);
   }
   return { requestId: data.id, meta: { model: body.model } };
