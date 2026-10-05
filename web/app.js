@@ -40,17 +40,35 @@ $("#capBtn").onclick = async () => {
 
 // ---------------- create form ----------------
 
-function selectModel(id, keep = {}) {
+// Last-used settings per model (this browser), so switching tools and back keeps e.g. 16:9 / 1080p.
+// Seed and draft are deliberately not remembered: a stale seed or a forgotten draft switch would surprise.
+const NOT_REMEMBERED = new Set(["seed", "draft"]);
+function rememberedSettings(modelId) {
+  try { return JSON.parse(localStorage.getItem("studio.settings") || "{}")[modelId] || {}; } catch { return {}; }
+}
+function rememberSettings() {
+  if (!state.model) return;
+  try {
+    const all = JSON.parse(localStorage.getItem("studio.settings") || "{}");
+    all[state.model.id] = Object.fromEntries(Object.entries(state.values).filter(([k]) => !NOT_REMEMBERED.has(k)));
+    localStorage.setItem("studio.settings", JSON.stringify(all));
+  } catch {}
+}
+
+function selectModel(id, keep) {
   state.model = state.models.find((m) => m.id === id) || state.models[0];
   $("#model").value = state.model.id;
   try { localStorage.setItem("studio.model", state.model.id); } catch {}
   $("#modelNote").textContent = state.model.note || "";
   const r = state.model.refs;
   $("#refLimits").textContent = ["image", "video", "audio"].filter((k) => r[k]).map((k) => `${k} ≤${r[k]}`).join(" · ") || "none";
+  keep ??= rememberedSettings(state.model.id); // explicit settings (Reuse) win over remembered ones
   state.values = {};
   for (const p of state.model.params) {
-    const v = keep[p.key] !== undefined ? keep[p.key] : p.default;
-    state.values[p.key] = p.aliases?.[v] ?? v; // older jobs may use renamed option values
+    let v = keep[p.key] !== undefined ? keep[p.key] : p.default;
+    v = p.aliases?.[v] ?? v; // older jobs may use renamed option values
+    if (p.type === "select" && !p.options.includes(v)) v = p.default; // option no longer offered
+    state.values[p.key] = v;
   }
   renderParams();
   renderRefs();
@@ -159,6 +177,7 @@ function request() {
 
 let estTimer;
 function refreshEstimate() {
+  rememberSettings();
   clearTimeout(estTimer);
   estTimer = setTimeout(async () => {
     showError("");
