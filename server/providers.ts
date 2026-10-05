@@ -228,6 +228,21 @@ export async function poll(provider: string, requestId: string, meta: Record<str
   return provider === "evolink" ? evolinkPoll(requestId) : arkPoll(requestId);
 }
 
+/** Free health check: asks fal for an upload slot (nothing is uploaded or billed). */
+export async function checkFal(): Promise<{ ok: boolean; message: string }> {
+  try {
+    const res = await fetch(`${FAL_REST}/storage/upload/initiate?storage_type=fal-cdn-v3`, {
+      method: "POST",
+      headers: falHeaders(),
+      body: JSON.stringify({ content_type: "text/plain", file_name: "health-check.txt" }),
+    });
+    if (res.ok) return { ok: true, message: "fal is reachable and the account is active" };
+    return { ok: false, message: errorMessage(res.status, await readJson(res)) };
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 export function keyStatus() {
   return { fal: Boolean(secret("FAL_KEY")), modelark: Boolean(secret("ARK_API_KEY")), evolink: Boolean(secret("EVOLINK_API_KEY")) };
 }
