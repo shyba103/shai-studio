@@ -281,6 +281,8 @@ function mediaTag(o, attrs = "") {
 }
 
 const ACTIVE = ["queued", "submitting", "running", "downloading"];
+// Seedance through ModelArk / fal refuses references with realistic people; EvoLink's route accepts them.
+const faceBlocked = (j) => j.status === "failed" && j.model.startsWith("seedance") && j.model !== "seedance-2.5-evolink" && /real person|realistic faces|likeness/i.test(j.error || "");
 
 function renderJobs() {
   const active = state.jobs.filter((j) => ACTIVE.includes(j.status)).length;
@@ -296,6 +298,7 @@ function renderJobs() {
         </div>
         <div class="row-actions">
           <button class="ghost reuse" data-id="${j.id}" title="Load this prompt, settings and references back into the form">Reuse</button>
+          ${faceBlocked(j) ? `<button class="ghost evolink" data-id="${j.id}" title="Load this request with Seedance 2.5 via EvoLink, which accepts people in references">Try EvoLink</button>` : ""}
           ${j.outputs.map((o, i) => `<a class="ghost dl" href="${o.url}" download title="Save a copy to this device">Download${j.outputs.length > 1 ? ` ${i + 1}` : ""}</a>`).join("")}
           ${j.status === "queued" ? `<button class="ghost cancel" data-id="${j.id}">Cancel</button>` : ""}
         </div>
@@ -303,6 +306,12 @@ function renderJobs() {
     $("#queue").querySelectorAll(".job").forEach((el) => (el.onclick = (e) => {
       if (e.target.closest(".row-actions")) return;
       openDetail(el.dataset.id);
+    }));
+    $("#queue").querySelectorAll(".evolink").forEach((b) => (b.onclick = async () => {
+      try {
+        const j = await api(`/api/jobs/${b.dataset.id}`);
+        await detailAction("rerun", { ...j, model: "seedance-2.5-evolink", params: { ...j.params, draft: false } });
+      } catch (e) { alert(e.message); }
     }));
     $("#queue").querySelectorAll(".reuse").forEach((b) => (b.onclick = async () => {
       try { await detailAction("rerun", await api(`/api/jobs/${b.dataset.id}`)); } catch (e) { alert(e.message); }

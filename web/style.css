@@ -242,3 +242,5 @@ img.thumb, video.thumb, .saved-item img, .saved-item video { display: block; }
 #assistBtn:disabled { opacity: .6; cursor: progress; }
 
 .row-actions .dl { text-decoration: none; text-align: center; }
+
+.row-actions .evolink { color: var(--text); border-color: rgba(139, 123, 255, 0.5); }

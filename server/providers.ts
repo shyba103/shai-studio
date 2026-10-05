@@ -98,7 +98,7 @@ async function falPoll(meta: Record<string, any>): Promise<PollResult> {
   if (!out.ok) {
     const msg = errorMessage(out.status, result);
     const hint = /likenesses of real people|real person/i.test(msg)
-      ? "Seedance blocks realistic faces in references on every API route (not charged). Use Kling v3 Pro or MiniMax H3 for this shot."
+      ? "fal blocks realistic faces in Seedance references (not charged). Switch the model to \"Seedance 2.5 · EvoLink (human references)\", or use Kling v3 Pro / MiniMax H3."
       : msg;
     return { state: "failed", error: `fal: ${hint}`, result };
   }
@@ -132,7 +132,7 @@ async function arkSubmit(body: Record<string, unknown>): Promise<Submitted> {
     // Seedance refuses realistic human faces in references unless they come from ModelArk itself (trusted outputs)
     // or from the paid authorized-portrait library. Nothing is charged for a rejected request.
     const hint = /real person|real human|face/i.test(msg)
-      ? " — Seedance blocks realistic faces in reference images on every API route (not charged). Use Kling v3 Pro or MiniMax H3 for this shot."
+      ? " — ModelArk blocks realistic faces in reference images (not charged). Switch the model to \"Seedance 2.5 · EvoLink (human references)\", which accepts them, or use Kling v3 Pro / MiniMax H3."
       : "";
     const activation = /has not activated the model/i.test(msg)
       ? " — this model is not switched on in your ModelArk account yet (not charged). Console → Model activation → Media → Activate."
