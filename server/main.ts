@@ -12,7 +12,7 @@ import { cancelJob, createJobs, planJobs, startWorker } from "./jobs.ts";
 import { libraryPath, registerAsset } from "./library.ts";
 import { mimeFor } from "./media.ts";
 import { MODELS, PRICES_VERIFIED } from "./models.ts";
-import { checkFal, keyStatus } from "./providers.ts";
+import { balances, checkFal, keyStatus } from "./providers.ts";
 
 type Handler = (req: http.IncomingMessage, res: http.ServerResponse, params: string[], url: URL) => Promise<unknown> | unknown;
 const routes: { method: string; pattern: RegExp; handler: Handler }[] = [];
@@ -86,6 +86,8 @@ route("POST", /^\/api\/settings$/, async (req) => {
   }
   return budgetState();
 });
+
+route("GET", /^\/api\/balances$/, async (_req, _res, _p, url) => ({ balances: await balances(url.searchParams.get("fresh") === "1") }));
 
 route("GET", /^\/api\/check$/, async () => ({ fal: await checkFal() }));
 

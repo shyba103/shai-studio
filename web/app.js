@@ -38,6 +38,29 @@ $("#capBtn").onclick = async () => {
   } catch (e) { alert(e.message); }
 };
 
+// Provider chips: key status, live balance where the provider reports it, and a top-up link.
+const LOW_BALANCE_USD = 3;
+function renderBalances(list) {
+  const byProvider = Object.fromEntries(list.map((b) => [b.provider, b]));
+  const chips = [["fal", "fal"], ["modelark", "ModelArk"], ["evolink", "EvoLink"]]
+    .filter(([id]) => id !== "evolink" || state.keys.evolink)
+    .map(([id, label]) => {
+      if (!state.keys[id]) return `<span class="badge missing" title="Add key to ${esc(state.envFile)} (no restart needed)">${label} ✗</span>`;
+      const b = byProvider[id];
+      if (!b) return `<span class="badge ok">${label} ✓</span>`;
+      const low = b.usd != null && b.usd < LOW_BALANCE_USD;
+      const amount = b.usd != null ? `$${b.usd.toFixed(2)}` : "✓";
+      const tip = b.usd != null ? `${label} balance ${amount}${low ? " — running low" : ""}. Click to top up.` : `${b.note || "Balance not available"}. Click to open billing.`;
+      return `<a class="badge ${low ? "warn" : "ok"} bal" href="${b.topUpUrl}" target="_blank" rel="noopener" title="${esc(tip)}">${label} <b>${amount}</b> <span class="plus">＋</span></a>`;
+    });
+  $("#keys").innerHTML = chips.join("");
+}
+async function loadBalances(fresh = false) {
+  try { renderBalances((await api(`/api/balances${fresh ? "?fresh=1" : ""}`)).balances); } catch {}
+}
+// Coming back from a provider's billing tab: show the new balance right away.
+document.addEventListener("visibilitychange", () => { if (!document.hidden && state.keys) loadBalances(true); });
+
 // ---------------- create form ----------------
 
 // Last-used settings per model (this browser), so switching tools and back keeps e.g. 16:9 / 1080p.
@@ -353,7 +376,7 @@ async function loadJobs() {
     const sig = JSON.stringify(data.jobs.map((j) => [j.id, j.status, j.error, j.outputs.length]));
     renderBudget(data.budget);
     if (sig !== loadJobs.sig) {
-      if (loadJobs.sig) refreshEstimate();
+      if (loadJobs.sig) { refreshEstimate(); loadBalances(true); }
       loadJobs.sig = sig;
       state.jobs = data.jobs;
       renderJobs();
@@ -660,8 +683,11 @@ async function boot() {
   const s = await api("/api/state");
   state.models = s.models;
   $("#mockBadge").hidden = !s.mock;
-  $("#keys").innerHTML = [["fal", s.keys.fal], ["ModelArk", s.keys.modelark], ...(s.keys.evolink ? [["EvoLink", true]] : [])]
-    .map(([n, ok]) => `<span class="badge ${ok ? "ok" : "missing"}" title="${ok ? "Key loaded" : `Add key to ${esc(s.envFile)} (no restart needed)`}">${n} ${ok ? "✓" : "✗"}</span>`).join("");
+  state.keys = s.keys;
+  state.envFile = s.envFile;
+  renderBalances([]);
+  loadBalances();
+  setInterval(loadBalances, 90_000);
   for (const m of s.models) {
     let group = [...$("#model").children].find((g) => g.label === m.group);
     if (!group) {

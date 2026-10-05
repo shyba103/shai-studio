@@ -259,6 +259,58 @@ export async function checkFal(): Promise<{ ok: boolean; message: string }> {
   }
 }
 
+// ---------------- balances (shown in the top bar) ----------------
+
+export type Balance = { provider: string; label: string; usd: number | null; note?: string; topUpUrl: string };
+const EVOLINK_CREDITS_PER_USD = 68; // EvoLink quotes e.g. "116.38 Credits (≈$1.71)"
+let balanceCache: { at: number; data: Balance[] } | null = null;
+
+async function evolinkBalance(): Promise<Balance> {
+  const base = { provider: "evolink", label: "EvoLink", topUpUrl: "https://evolink.ai/dashboard/credits" };
+  try {
+    const res = await fetch(`${EVOLINK}/credits`, { headers: evolinkHeaders() });
+    const data = await readJson(res);
+    const credits = data?.data?.user?.remaining_credits;
+    if (!res.ok || typeof credits !== "number") return { ...base, usd: null, note: errorMessage(res.status, data) };
+    return { ...base, usd: credits / EVOLINK_CREDITS_PER_USD };
+  } catch (err) {
+    return { ...base, usd: null, note: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+async function falBalance(): Promise<Balance> {
+  const base = { provider: "fal", label: "fal", topUpUrl: "https://fal.ai/dashboard/billing" };
+  try {
+    const res = await fetch("https://api.fal.ai/v1/account/billing?expand=credits", { headers: falHeaders() });
+    const data = await readJson(res);
+    const balance = data?.credits?.current_balance;
+    if (res.ok && typeof balance === "number") return { ...base, usd: balance };
+    // fal only reports the balance to keys with the Admin scope.
+    return { ...base, usd: null, note: res.status === 401 || res.status === 403 ? "balance needs a fal key with Admin scope" : errorMessage(res.status, data) };
+  } catch (err) {
+    return { ...base, usd: null, note: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** Live provider balances where the provider exposes them; cached briefly so the UI can poll. */
+export async function balances(force = false): Promise<Balance[]> {
+  if (!force && balanceCache && Date.now() - balanceCache.at < 60_000) return balanceCache.data;
+  const out: Balance[] = [];
+  if (config.mock) {
+    out.push({ provider: "fal", label: "fal", usd: 42.5, topUpUrl: "https://fal.ai/dashboard/billing" });
+    out.push({ provider: "evolink", label: "EvoLink", usd: 1.71, topUpUrl: "https://evolink.ai/dashboard/credits" });
+  } else {
+    if (secret("FAL_KEY")) out.push(await falBalance());
+    if (secret("EVOLINK_API_KEY")) out.push(await evolinkBalance());
+  }
+  // ModelArk has no balance endpoint for inference API keys; link straight to its billing page.
+  if (config.mock || secret("ARK_API_KEY")) {
+    out.push({ provider: "modelark", label: "ModelArk", usd: null, note: "balance is only shown in the BytePlus console", topUpUrl: "https://console.byteplus.com/finance/saving-plan" });
+  }
+  balanceCache = { at: Date.now(), data: out };
+  return out;
+}
+
 export function keyStatus() {
   return { fal: Boolean(secret("FAL_KEY")), modelark: Boolean(secret("ARK_API_KEY")), evolink: Boolean(secret("EVOLINK_API_KEY")) };
 }
