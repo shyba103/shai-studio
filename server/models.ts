@@ -407,30 +407,43 @@ const GPT_PRICE_ROWS: Record<string, number[]> = {
   "2560x1440": [0.00615, 0.01434, 0.05529, 0.09828, 0.2211],
   "3840x2160": [0.01113, 0.02595, 0.10008, 0.1779, 0.40026],
 };
-// Labels say the actual orientation (fal's own preset names, e.g. "portrait_16_9", read as 16:9 but are vertical).
+// Every option states the real output size in pixels. fal's named presets ("landscape_16_9" …) only produce
+// ~0.66 MP (1088×608), which is easy to mistake for full HD, so explicit sizes are used for everything else.
 const GPT_SIZES: Record<string, { value: unknown; row: string }> = {
-  "9:16 vertical": { value: "portrait_16_9", row: "1024x1536" },
-  "16:9 horizontal": { value: "landscape_16_9", row: "1920x1080" },
-  "1:1 square": { value: "square_hd", row: "1024x1024" },
-  "3:4 vertical": { value: "portrait_4_3", row: "1024x768" },
-  "4:3 horizontal": { value: "landscape_4_3", row: "1024x768" },
-  "9:16 vertical · 2K (1440×2560)": { value: { width: 1440, height: 2560 }, row: "2560x1440" },
-  "16:9 horizontal · 2K (2560×1440)": { value: { width: 2560, height: 1440 }, row: "2560x1440" },
-  "9:16 vertical · 4K (2160×3840)": { value: { width: 2160, height: 3840 }, row: "3840x2160" },
-  "16:9 horizontal · 4K (3840×2160)": { value: { width: 3840, height: 2160 }, row: "3840x2160" },
+  "9:16 · 1080×1920 (Full HD)": { value: { width: 1080, height: 1920 }, row: "1920x1080" },
+  "16:9 · 1920×1080 (Full HD)": { value: { width: 1920, height: 1080 }, row: "1920x1080" },
+  "1:1 · 1024×1024": { value: { width: 1024, height: 1024 }, row: "1024x1024" },
+  "3:4 · 1152×1536": { value: { width: 1152, height: 1536 }, row: "1024x1536" },
+  "4:3 · 1536×1152": { value: { width: 1536, height: 1152 }, row: "1024x1536" },
+  "9:16 · 1440×2560 (2K)": { value: { width: 1440, height: 2560 }, row: "2560x1440" },
+  "16:9 · 2560×1440 (2K)": { value: { width: 2560, height: 1440 }, row: "2560x1440" },
+  "9:16 · 2160×3840 (4K)": { value: { width: 2160, height: 3840 }, row: "3840x2160" },
+  "16:9 · 3840×2160 (4K)": { value: { width: 3840, height: 2160 }, row: "3840x2160" },
+  "9:16 · 608×1088 (small, fast)": { value: "portrait_16_9", row: "1024x768" },
+  "16:9 · 1088×608 (small, fast)": { value: "landscape_16_9", row: "1024x768" },
   "auto (match reference)": { value: "auto", row: "1024x1024" },
 };
-// Old option names, so re-running earlier jobs keeps working.
+// Earlier option names. The unlabelled 9:16 / 16:9 presets map to Full HD — what they were taken to mean —
+// rather than to the small size they actually produced.
 const GPT_SIZE_ALIASES: Record<string, string> = {
-  portrait_16_9: "9:16 vertical",
-  landscape_16_9: "16:9 horizontal",
-  square_hd: "1:1 square",
-  portrait_4_3: "3:4 vertical",
-  landscape_4_3: "4:3 horizontal",
-  "portrait_2k (1440×2560)": "9:16 vertical · 2K (1440×2560)",
-  "landscape_2k (2560×1440)": "16:9 horizontal · 2K (2560×1440)",
-  "portrait_4k (2160×3840)": "9:16 vertical · 4K (2160×3840)",
-  "landscape_4k (3840×2160)": "16:9 horizontal · 4K (3840×2160)",
+  "9:16 vertical": "9:16 · 1080×1920 (Full HD)",
+  "16:9 horizontal": "16:9 · 1920×1080 (Full HD)",
+  portrait_16_9: "9:16 · 1080×1920 (Full HD)",
+  landscape_16_9: "16:9 · 1920×1080 (Full HD)",
+  "1:1 square": "1:1 · 1024×1024",
+  square_hd: "1:1 · 1024×1024",
+  "3:4 vertical": "3:4 · 1152×1536",
+  portrait_4_3: "3:4 · 1152×1536",
+  "4:3 horizontal": "4:3 · 1536×1152",
+  landscape_4_3: "4:3 · 1536×1152",
+  "9:16 vertical · 2K (1440×2560)": "9:16 · 1440×2560 (2K)",
+  "portrait_2k (1440×2560)": "9:16 · 1440×2560 (2K)",
+  "16:9 horizontal · 2K (2560×1440)": "16:9 · 2560×1440 (2K)",
+  "landscape_2k (2560×1440)": "16:9 · 2560×1440 (2K)",
+  "9:16 vertical · 4K (2160×3840)": "9:16 · 2160×3840 (4K)",
+  "portrait_4k (2160×3840)": "9:16 · 2160×3840 (4K)",
+  "16:9 horizontal · 4K (3840×2160)": "16:9 · 3840×2160 (4K)",
+  "landscape_4k (3840×2160)": "16:9 · 3840×2160 (4K)",
   auto: "auto (match reference)",
 };
 const GPT_REF_INPUT_USD = 0.01; // ≈ $8/M input image tokens per reference image
@@ -444,8 +457,8 @@ function gptImage(variant: "sunburst" | "flare"): ModelDef {
     provider: "fal",
     refs: { image: 16 },
     params: [
-      { key: "quality", label: "Quality", type: "select", options: GPT_QUALITIES, default: "high" },
-      { key: "size", label: "Size", type: "select", options: Object.keys(GPT_SIZES), default: "9:16 vertical", aliases: GPT_SIZE_ALIASES },
+      { key: "quality", label: "Detail level", type: "select", options: GPT_QUALITIES, default: "high", help: "how much detail the model renders — the pixel size is set by Size" },
+      { key: "size", label: "Size", type: "select", options: Object.keys(GPT_SIZES), default: "9:16 · 1080×1920 (Full HD)", aliases: GPT_SIZE_ALIASES },
       { key: "num_images", label: "Images", type: "number", min: 1, max: 4, default: 1 },
       { key: "output_format", label: "Format", type: "select", options: ["png", "jpeg", "webp"], default: "png" },
     ],
@@ -476,7 +489,7 @@ function gptImage(variant: "sunburst" | "flare"): ModelDef {
       if (refs.image.length) {
         return { provider: "fal", endpoint: `openai/gpt-image-2.5/${variant}/edit`, input: { ...input, image_urls: refs.image.map(url) } };
       }
-      if (input.image_size === "auto") input.image_size = "portrait_16_9";
+      if (input.image_size === "auto") input.image_size = { width: 1080, height: 1920 };
       return { provider: "fal", endpoint: `openai/gpt-image-2.5/${variant}/text-to-image`, input };
     },
   };

@@ -63,7 +63,7 @@ test("fal Seedance picks the endpoint from the references", () => {
 
 test("GPT Image switches to edit with references and prices per image", () => {
   const m = getModel("gpt-image-2.5-sunburst");
-  const p = normalizeParams(m, { quality: "high", size: "square_hd", num_images: 2 });
+  const p = normalizeParams(m, { quality: "high", size: "1:1 · 1024×1024", num_images: 2 });
   close(m.estimate(p, refs()).usd, 0.10536);
   assert.match((m.build("x", p, refs({ image: [asset("image")] })) as any).endpoint, /sunburst\/edit$/);
 });
@@ -119,13 +119,16 @@ test("Seedance 2.0 uses its own model id, rates and 1088-line 1080p", () => {
   assert.throws(() => normalizeParams(m, { duration: 20 }), /≤ 15/);
 });
 
-test("GPT Image size labels match the real orientation; old names still work", () => {
+test("GPT Image sizes are explicit pixel sizes; old names still work", () => {
   const m = getModel("gpt-image-2.5-sunburst");
-  const wide = m.build("x", normalizeParams(m, { size: "16:9 horizontal" }), refs()) as any;
-  assert.equal(wide.input.image_size, "landscape_16_9");
+  const wide = m.build("x", normalizeParams(m, { size: "16:9 · 1920×1080 (Full HD)" }), refs()) as any;
+  assert.deepEqual(wide.input.image_size, { width: 1920, height: 1080 });
   const tall = m.build("x", normalizeParams(m, {}), refs()) as any;
-  assert.equal(tall.input.image_size, "portrait_16_9");
-  assert.equal(normalizeParams(m, { size: "portrait_16_9" }).size, "9:16 vertical");
+  assert.deepEqual(tall.input.image_size, { width: 1080, height: 1920 });
+  assert.equal(normalizeParams(m, { size: "16:9 horizontal" }).size, "16:9 · 1920×1080 (Full HD)");
+  assert.equal(normalizeParams(m, { size: "portrait_16_9" }).size, "9:16 · 1080×1920 (Full HD)");
+  const small = m.build("x", normalizeParams(m, { size: "16:9 · 1088×608 (small, fast)" }), refs()) as any;
+  assert.equal(small.input.image_size, "landscape_16_9");
 });
 
 test("EvoLink Seedance builds per-mode model ids and per-second prices", () => {
