@@ -281,12 +281,14 @@ async function evolinkBalance(): Promise<Balance> {
 async function falBalance(): Promise<Balance> {
   const base = { provider: "fal", label: "fal", topUpUrl: "https://fal.ai/dashboard/billing" };
   try {
-    const res = await fetch("https://api.fal.ai/v1/account/billing?expand=credits", { headers: falHeaders() });
+    // The balance endpoint needs an Admin-scope key; an optional FAL_ADMIN_KEY is used only for this read.
+    const key = secret("FAL_ADMIN_KEY") || requireKey("FAL_KEY");
+    const res = await fetch("https://api.fal.ai/v1/account/billing?expand=credits", { headers: { Authorization: `Key ${key}` } });
     const data = await readJson(res);
     const balance = data?.credits?.current_balance;
     if (res.ok && typeof balance === "number") return { ...base, usd: balance };
     // fal only reports the balance to keys with the Admin scope.
-    return { ...base, usd: null, note: res.status === 401 || res.status === 403 ? "balance needs a fal key with Admin scope" : errorMessage(res.status, data) };
+    return { ...base, usd: null, note: res.status === 401 || res.status === 403 ? "to show the fal balance, add an Admin-scope key as FAL_ADMIN_KEY in ~/Studio/.env" : errorMessage(res.status, data) };
   } catch (err) {
     return { ...base, usd: null, note: err instanceof Error ? err.message : String(err) };
   }
