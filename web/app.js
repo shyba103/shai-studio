@@ -296,6 +296,7 @@ function renderJobs() {
         </div>
         <div class="row-actions">
           <button class="ghost reuse" data-id="${j.id}" title="Load this prompt, settings and references back into the form">Reuse</button>
+          ${j.outputs.map((o, i) => `<a class="ghost dl" href="${o.url}" download title="Save a copy to this device">Download${j.outputs.length > 1 ? ` ${i + 1}` : ""}</a>`).join("")}
           ${j.status === "queued" ? `<button class="ghost cancel" data-id="${j.id}">Cancel</button>` : ""}
         </div>
       </div>`).join("") : `<div class="empty">No jobs yet.</div>`;
