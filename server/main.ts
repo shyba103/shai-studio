@@ -66,7 +66,7 @@ const publicJob = (j: JobRow) => ({
 // ---------------- API ----------------
 
 route("GET", /^\/api\/state$/, () => ({
-  models: MODELS.map(({ id, label, kind, provider, refs, params, note }) => ({ id, label, kind, provider, refs, params, note })),
+  models: MODELS.map(({ id, label, kind, provider, refs, params, note, frames }) => ({ id, label, kind, provider, refs, params, note, frames })),
   keys: keyStatus(),
   mock: config.mock,
   budget: budgetState(),

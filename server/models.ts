@@ -34,6 +34,8 @@ export type ModelDef = {
   refs: { image?: number; video?: number; audio?: number };
   params: ParamSpec[];
   note?: string;
+  /** "always": images are a start frame and an optional end frame (the UI labels them that way). */
+  frames?: "always";
   /** Set on models with a `draft` param: how long a finished draft can still be rendered as a final. */
   draftTtlHours?: number;
   /** Throws on invalid combinations so nothing is sent (or charged) for a bad request. */
@@ -475,12 +477,13 @@ const klingV3: ModelDef = {
   kind: "video",
   provider: "fal",
   refs: { image: 2 },
+  frames: "always",
   params: [
     { key: "duration", label: "Seconds", type: "number", min: 3, max: 15, default: 5 },
     { key: "aspect_ratio", label: "Aspect (text only)", type: "select", options: ["9:16", "16:9", "1:1"], default: "9:16" },
     { key: "generate_audio", label: "Audio", type: "boolean", default: true },
   ],
-  note: "Image 1 = start frame, Image 2 = optional end frame.",
+  note: "Add a start frame, and optionally an end frame — Kling animates from one to the other. No images = text to video.",
   estimate(p) {
     const rate = p.generate_audio ? 0.168 : 0.112;
     return { usd: rate * p.duration, approx: false, lines: [`${p.duration}s × $${rate}/s`], warnings: [] };

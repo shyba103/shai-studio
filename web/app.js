@@ -87,7 +87,7 @@ function renderParams() {
       input = document.createElement("select");
       for (const o of p.options) input.add(new Option(o, o));
       input.value = state.values[p.key];
-      input.onchange = () => { state.values[p.key] = input.value; refreshEstimate(); };
+      input.onchange = () => { state.values[p.key] = input.value; renderRefs(); refreshEstimate(); };
     } else if (p.type === "boolean") {
       input = document.createElement("select");
       input.add(new Option("on", "true"));
@@ -117,9 +117,22 @@ function renderParams() {
   }
 }
 
+// Frame mode: images are a start frame (+ optional end frame) rather than @Image references.
+// Kling always works this way; Seedance / MiniMax do when "Images as" is first_frame or first_last.
+function frameMode() {
+  const role = state.values.image_role;
+  if (state.model?.frames === "always" || role === "first_last") return 2;
+  return role === "first_frame" ? 1 : 0;
+}
+
 function refLabels() {
   const n = { image: 0, video: 0, audio: 0 };
-  return state.refs.map((a) => `${a.kind[0].toUpperCase()}${a.kind.slice(1)} ${++n[a.kind]}`);
+  const frames = frameMode();
+  return state.refs.map((a) => {
+    const i = ++n[a.kind];
+    if (a.kind === "image" && frames && i <= frames) return i === 1 ? "Start frame" : "End frame";
+    return `@${a.kind[0].toUpperCase()}${a.kind.slice(1)} ${i}`;
+  });
 }
 
 function renderRefs() {
@@ -130,10 +143,26 @@ function renderRefs() {
       : a.kind === "video" ? `<video class="thumb" src="${a.url}#t=0.1" muted preload="metadata"></video>`
       : `<div class="thumb">♪</div>`;
     const info = a.duration ? ` · ${a.duration.toFixed(1)}s` : "";
-    return `<div class="ref ${a.uploading ? "uploading" : ""}">${thumb}<span class="tag">@${labels[i]}</span>
+    return `<div class="ref ${a.uploading ? "uploading" : ""}">${thumb}<span class="tag ${labels[i].endsWith("frame") ? "frame" : ""}">${labels[i]}</span>
       <button class="x" data-i="${i}" title="Remove">×</button><div class="name" title="${esc(a.name)}">${esc(a.name)}${info}</div></div>`;
   }).join("");
   $("#refs").querySelectorAll(".x").forEach((b) => (b.onclick = () => { state.refs.splice(Number(b.dataset.i), 1); renderRefs(); refreshEstimate(); }));
+  // Two frames: one click swaps which image opens the shot and which one ends it.
+  const images = state.refs.filter((a) => a.kind === "image" && !a.uploading);
+  if (frameMode() === 2 && images.length === 2) {
+    const swap = document.createElement("button");
+    swap.className = "ghost swap";
+    swap.textContent = "⇄ Swap start / end";
+    swap.onclick = () => {
+      const [i, j] = images.map((a) => state.refs.indexOf(a));
+      [state.refs[i], state.refs[j]] = [state.refs[j], state.refs[i]];
+      renderRefs();
+      refreshEstimate();
+    };
+    $("#refs").append(swap);
+  }
+  const hint = frameMode() === 2 ? "Drop a start frame, then an optional end frame" : frameMode() === 1 ? "Drop the start frame" : "Drop images / videos / audio";
+  $("#dropText").textContent = hint;
 }
 
 async function addFiles(files) {

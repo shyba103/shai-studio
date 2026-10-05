@@ -232,3 +232,6 @@ h3 { font: 700 16px "Space Grotesk", Inter, sans-serif; margin: 4px 0 10px; }
 
 /* Media elements must stay block-level: flex display on <img>/<video> can paint them black in Chromium. */
 img.thumb, video.thumb, .saved-item img, .saved-item video { display: block; }
+
+.ref .tag.frame { background: var(--grad); color: #16101f; }
+.refs .swap { align-self: center; }
