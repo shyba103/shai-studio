@@ -36,7 +36,7 @@ function expandDraft(req: JobRequest): JobRequest & { draftTaskId?: string } {
   return { model: draft.model, params, refs: JSON.parse(draft.refs), prompts: [draft.prompt], count: 1, parent_id: draft.id, draftTaskId: draft.provider_request_id };
 }
 
-function loadRefs(ids: string[]): Refs {
+export function loadRefs(ids: string[]): Refs {
   const refs: Refs = { image: [], video: [], audio: [] };
   for (const id of ids) {
     const a = getAsset(id);
@@ -114,7 +114,7 @@ export function cancelJob(id: string) {
 const inFlight = new Set<string>();
 let timer: NodeJS.Timeout | undefined;
 
-async function ensureUploaded(a: AssetRow) {
+export async function ensureUploaded(a: AssetRow) {
   if (a.remote_url) return a;
   // Uploading is safe to repeat, so ride out a brief network blip instead of failing the job.
   let remote: string;

@@ -65,6 +65,18 @@ export async function falUpload(asset: AssetRow): Promise<string> {
   return data.file_url;
 }
 
+/** Synchronous fal call for fast endpoints (LLMs). Returns the endpoint's JSON output. */
+export async function falRun(endpoint: string, input: Record<string, unknown>): Promise<any> {
+  const res = await fetch(`https://fal.run/${endpoint}`, { method: "POST", headers: falHeaders(), body: JSON.stringify(input) });
+  const data = await readJson(res);
+  if (!res.ok) {
+    const msg = errorMessage(res.status, data);
+    if (/exhausted balance|user is locked/i.test(msg)) throw new ProviderError("Your fal balance is empty — top up at fal.ai/dashboard/billing.");
+    throw new ProviderError(`fal: ${msg}`);
+  }
+  return data;
+}
+
 async function falSubmit(endpoint: string, input: Record<string, unknown>): Promise<Submitted> {
   const res = await fetch(`${FAL_QUEUE}/${endpoint}`, { method: "POST", headers: falHeaders(), body: JSON.stringify(input) });
   const data = await readJson(res);

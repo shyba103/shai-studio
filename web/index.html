@@ -35,8 +35,13 @@
 
       <label class="field">
         <span>Prompt <label class="inline"><input type="checkbox" id="shotList"> shot list (one prompt per line)</label></span>
-        <textarea id="prompt" rows="6" placeholder="Describe the shot… refer to references as @Image 1, @Video 1, @Audio 1"></textarea>
+        <textarea id="prompt" rows="6" dir="auto" placeholder="Describe the shot (Hebrew is fine)… refer to references as @Image 1, @Video 1, @Audio 1"></textarea>
       </label>
+      <div class="assist">
+        <button id="assistBtn" class="ghost" title="Rewrites your brief as an English prompt tuned for the selected model. Costs about one cent.">✨ Write English prompt</button>
+        <button id="assistUndo" class="ghost" hidden>↩ Back to my text</button>
+        <span id="assistNote" class="note"></span>
+      </div>
 
       <div class="field">
         <span>References <small id="refLimits"></small></span>

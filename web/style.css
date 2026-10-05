@@ -235,3 +235,8 @@ img.thumb, video.thumb, .saved-item img, .saved-item video { display: block; }
 
 .ref .tag.frame { background: var(--grad); color: #16101f; }
 .refs .swap { align-self: center; }
+
+.assist { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: -6px 0 14px; }
+.assist .note { margin: 0; }
+#assistBtn { color: var(--text); border-color: rgba(139, 123, 255, 0.45); }
+#assistBtn:disabled { opacity: .6; cursor: progress; }

@@ -31,6 +31,12 @@ Seedance **Draft** mode (ModelArk and EvoLink): render a 480p preview, then *Fin
 
 Prices live in `server/models.ts` (`PRICES_VERIFIED`). ModelArk jobs also record the exact cost from returned token usage.
 
+## Prompt assistant
+
+*✨ Write English prompt* rewrites the brief in the prompt box (Hebrew is fine) as an English prompt tuned for the
+selected model, looking at the reference images when there are any. It calls an LLM through fal
+(`openrouter/router`, same `FAL_KEY`), costs about a cent, and is counted in the monthly spend as `prompt-assistant`.
+
 ## Claude (MCP)
 
 `server/mcp.ts` is a zero-dependency MCP server (registered in `.mcp.json` for Claude Code and in Claude Desktop's config) that talks to the running app:
@@ -61,6 +67,7 @@ server/providers.ts  fal / ModelArk / mock clients
 server/jobs.ts       planning, cap check, queue worker
 server/library.ts    downloads into ~/Studio/library, asset registry
 server/budget.ts     spend + cap
+server/assist.ts     prompt assistant (LLM via fal)
 server/mcp.ts        MCP server for Claude
 web/                 UI (vanilla JS)
 ```

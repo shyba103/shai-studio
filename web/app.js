@@ -426,6 +426,41 @@ async function detailAction(act, j) {
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
+// ---------------- prompt assistant ----------------
+
+let beforeAssist = null;
+$("#assistBtn").onclick = async () => {
+  const text = $("#prompt").value.trim();
+  if (!text) return showError("Write what you want first (Hebrew is fine)");
+  const btn = $("#assistBtn");
+  btn.disabled = true;
+  btn.textContent = "✨ Writing…";
+  showError("");
+  try {
+    const r = await api("/api/assist", {
+      method: "POST",
+      body: { model: state.model.id, params: state.values, refs: state.refs.filter((a) => !a.uploading).map((a) => a.id), text },
+    });
+    beforeAssist = text;
+    $("#prompt").value = r.prompt;
+    $("#shotList").checked = false;
+    $("#assistUndo").hidden = false;
+    $("#assistNote").textContent = `written for ${state.model.label.split(" · ")[0]} · ${usd(r.cost)}`;
+    renderBudget(r.budget);
+    refreshEstimate();
+  } catch (e) {
+    showError(e.message);
+  }
+  btn.disabled = false;
+  btn.textContent = "✨ Write English prompt";
+};
+$("#assistUndo").onclick = () => {
+  if (beforeAssist != null) $("#prompt").value = beforeAssist;
+  $("#assistUndo").hidden = true;
+  $("#assistNote").textContent = "";
+  refreshEstimate();
+};
+
 // ---------------- saved references ----------------
 
 async function openSaved() {

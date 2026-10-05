@@ -4,6 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
+import { ASSIST_MAX_USD, assistPrompt } from "./assist.ts";
 import { budgetState, spendReport } from "./budget.ts";
 import { config, paths } from "./config.ts";
 import { db, getAsset, getJob, getSetting, setSetting, type AssetRow, type JobRow } from "./db.ts";
@@ -73,6 +74,7 @@ route("GET", /^\/api\/state$/, () => ({
   pricesVerified: PRICES_VERIFIED,
   libraryDir: paths.library,
   envFile: paths.env,
+  assistMaxUsd: ASSIST_MAX_USD,
 }));
 
 route("POST", /^\/api\/settings$/, async (req) => {
@@ -144,13 +146,16 @@ route("POST", /^\/api\/estimate$/, async (req) => {
   return { perJob: plan.estimate, jobs: plan.jobs.length, total: plan.total, params: plan.params, budget: budgetState() };
 });
 
+// Prompt assistant (a small paid LLM call; the UI button states the cost).
+route("POST", /^\/api\/assist$/, async (req) => ({ ...(await assistPrompt(await readJsonBody(req))), budget: budgetState() }));
+
 route("POST", /^\/api\/jobs$/, async (req) => {
   const body = await readJsonBody(req);
   return { jobs: createJobs(body).map(publicJob), budget: budgetState() };
 });
 
 route("GET", /^\/api\/jobs$/, (_req, _res, _p, url) => {
-  const where: string[] = [];
+  const where: string[] = ["model != 'prompt-assistant'"]; // assistant calls count toward spend but aren't generations
   const args: (string | number)[] = [];
   const status = url.searchParams.get("status");
   if (status === "active") where.push("status IN ('queued','submitting','running','downloading')");
