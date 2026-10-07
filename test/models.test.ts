@@ -169,3 +169,14 @@ test("EvoLink Seedance 2.0 uses the 2.0 model family and prices", () => {
   assert.equal((m.build("x", fast, refs()) as any).body.model, "seedance-2.0-fast-text-to-video");
   assert.throws(() => m.validate!(normalizeParams(m, { variant: "fast" }), refs()), /up to 720p/);
 });
+
+test("Nano Banana 2.1 uses the new endpoints and prices", () => {
+  const m = getModel("nano-banana-2.1");
+  const p = normalizeParams(m, {});
+  assert.equal(p.resolution, "2K");
+  close(m.estimate(p, refs()).usd, 0.059);
+  assert.equal((m.build("x", p, refs()) as any).endpoint, "google/nano-banana-2.1");
+  const edit = m.build("x", p, refs({ image: [asset("image")] })) as any;
+  assert.equal(edit.endpoint, "google/nano-banana-2.1/edit");
+  assert.equal(edit.input.thinking_level, "medium");
+});

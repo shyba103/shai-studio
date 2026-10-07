@@ -25,7 +25,7 @@ On first run the app creates `~/Studio/` with:
 | Provider | Used for | Key |
 |---|---|---|
 | BytePlus ModelArk | Seedance 2.5 (direct, cheapest, native 1080p) | `ARK_API_KEY` |
-| fal.ai | GPT Image 2.5, MiniMax H3, Kling v3, Nano Banana 2, Topaz upscale, Seedance fallback, and hosting reference files | `FAL_KEY` |
+| fal.ai | GPT Image 2.5, Nano Banana 2.1 / 2, MiniMax H3, Kling v3, Topaz upscale, Seedance fallback, and hosting reference files | `FAL_KEY` |
 
 Seedance **Draft** mode (ModelArk and EvoLink): render a 480p preview, then *Final 1080p (same take)* from the job's detail view (ModelArk within 7 days, EvoLink within 24 hours; billed as 480p + 1080p).
 

@@ -2,7 +2,7 @@ import type { AssetRow } from "./db.ts";
 
 // Prices verified 2026-09-29 against provider pricing pages. Estimates are shown before every run;
 // ModelArk jobs also record the exact cost from the returned token usage.
-export const PRICES_VERIFIED = "2026-09-30";
+export const PRICES_VERIFIED = "2026-10-07";
 
 export type ParamSpec = {
   key: string;
@@ -536,6 +536,55 @@ const nanoBanana: ModelDef = {
   },
 };
 
+// ---------- Nano Banana 2.1 (fal; token-billed, quoted per image for a short prompt at medium thinking) ----------
+
+const NANO21_PRICE: Record<string, number> = { "1K": 0.04, "2K": 0.059, "4K": 0.134 };
+
+const nanoBanana21: ModelDef = {
+  id: "nano-banana-2.1",
+  label: "Nano Banana 2.1 · fal (new)",
+  group: "Image",
+  kind: "image",
+  provider: "fal",
+  refs: { image: 14 },
+  params: [
+    { key: "resolution", label: "Resolution", type: "select", options: Object.keys(NANO21_PRICE), default: "2K", help: "long side ≈ 1024 / 2048 / 4096 px" },
+    {
+      key: "aspect_ratio",
+      label: "Aspect",
+      type: "select",
+      options: ["auto", "9:16", "16:9", "1:1", "4:5", "3:4", "2:3", "3:2", "4:3", "5:4", "21:9"],
+      default: "auto",
+    },
+    { key: "thinking_level", label: "Thinking", type: "select", options: ["minimal", "medium", "high"], default: "medium", help: "more thinking = better prompt adherence, slightly higher cost" },
+    { key: "num_images", label: "Images", type: "number", min: 1, max: 4, default: 1 },
+    { key: "seed", label: "Seed", type: "number", default: null },
+  ],
+  note: "Google's newest image model: stronger subject consistency, text and editing than Nano Banana 2, at about half the price.",
+  estimate(p, refs) {
+    const each = NANO21_PRICE[p.resolution];
+    return {
+      usd: each * p.num_images,
+      approx: true, // billed by tokens: long prompts, many references or high thinking add a little
+      lines: [`${p.num_images} × ~$${each.toFixed(3)} (${p.resolution}, ${p.thinking_level} thinking)`],
+      warnings: refs.image.length > 4 ? ["Many reference images add input tokens — the real cost can be a bit higher"] : [],
+    };
+  },
+  build(prompt, p, refs) {
+    const input: Record<string, unknown> = {
+      prompt,
+      resolution: p.resolution,
+      aspect_ratio: p.aspect_ratio,
+      thinking_level: p.thinking_level,
+      num_images: p.num_images,
+      output_format: "png",
+    };
+    if (p.seed != null) input.seed = p.seed;
+    if (refs.image.length) return { provider: "fal", endpoint: "google/nano-banana-2.1/edit", input: { ...input, image_urls: refs.image.map(url) } };
+    return { provider: "fal", endpoint: "google/nano-banana-2.1", input };
+  },
+};
+
 // ---------- Kling v3 Pro (fal; per second) ----------
 
 const klingV3: ModelDef = {
@@ -720,7 +769,7 @@ function topazFactor(target: string, shortSide: number) {
 export const MODELS: ModelDef[] = [
   seedance20Evolink, seedanceEvolink, minimax, klingV3,
   seedance20, seedanceModelArk, seedanceFal,
-  gptImage("sunburst"), gptImage("flare"), nanoBanana,
+  gptImage("sunburst"), gptImage("flare"), nanoBanana21, nanoBanana,
   topaz,
 ];
 

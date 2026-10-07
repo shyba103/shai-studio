@@ -44,6 +44,7 @@ const CHAT_DEFAULTS: Record<string, Record<string, unknown>> = {
   "gpt-image-2.5-sunburst": { size: "9:16 · 1440×2560 (2K)" },
   "gpt-image-2.5-flare": { size: "9:16 · 1440×2560 (2K)" },
   "nano-banana-2": { resolution: "2K" },
+  "nano-banana-2.1": { resolution: "2K" },
 };
 const withChatDefaults = (req: any) =>
   req?.draft_of ? req : { ...req, params: { ...(CHAT_DEFAULTS[req?.model] ?? {}), ...(req?.params ?? {}) } };
