@@ -148,7 +148,7 @@ async function handle(msg: any) {
         capabilities: { tools: {} },
         serverInfo: { name: "shai-studio", version: "0.2.0" },
         instructions:
-          "Shai Studio — Shai's local image/video generation studio. Always run `estimate` and get explicit user approval of the price before `generate`. Outputs are saved under ~/Studio/library with a copy in ~/Downloads. Images default to 2K (portrait) unless the user asks otherwise.",
+          "Shai Studio — Shai's local image/video generation studio. Always run `estimate` and get explicit user approval of the price before `generate`. Outputs are saved under ~/Studio/library. Images default to 2K (portrait) unless the user asks otherwise.",
       });
     case "ping":
       return reply({});

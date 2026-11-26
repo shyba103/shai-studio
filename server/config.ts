@@ -12,8 +12,6 @@ export const paths = {
   db: path.join(home, "studio.db"),
   library: path.join(home, "library"),
   uploads: path.join(home, "uploads"),
-  // Every finished output is also placed here (hard link, so no extra disk space).
-  downloads: process.env.STUDIO_DOWNLOADS || path.join(os.homedir(), "Downloads"),
   web: path.join(repoRoot, "web"),
 };
 

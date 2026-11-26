@@ -12,6 +12,8 @@ export type JobRequest = {
   refs?: string[];
   /** One job per prompt (shot list). */
   prompts: string[];
+  /** The owner's original text before the prompt assistant rewrote it; kept so it can be restored later. */
+  brief?: string;
   /** Variations per prompt. */
   count?: number;
   /** When set, each variation after the first gets a random seed (models that support seeds). */
@@ -33,7 +35,7 @@ function expandDraft(req: JobRequest): JobRequest & { draftTaskId?: string } {
     throw new Error(`This draft expired — finals must be rendered within ${ttlHours >= 48 ? `${ttlHours / 24} days` : `${ttlHours} hours`}`);
   }
   const params = { ...JSON.parse(draft.params), resolution: "1080p", draft: false };
-  return { model: draft.model, params, refs: JSON.parse(draft.refs), prompts: [draft.prompt], count: 1, parent_id: draft.id, draftTaskId: draft.provider_request_id };
+  return { model: draft.model, params, refs: JSON.parse(draft.refs), prompts: [draft.prompt], brief: draft.brief ?? undefined, count: 1, parent_id: draft.id, draftTaskId: draft.provider_request_id };
 }
 
 export function loadRefs(ids: string[]): Refs {
@@ -87,12 +89,13 @@ export function createJobs(req: JobRequest & { confirmedTotal: number }) {
   const batchId = plan.jobs.length > 1 ? crypto.randomUUID() : null;
   const created: JobRow[] = [];
   const insert = db.prepare(
-    `INSERT INTO jobs (id, batch_id, model, prompt, params, refs, status, provider, cost_estimate, parent_id, created_at, month)
-     VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)`,
+    `INSERT INTO jobs (id, batch_id, model, prompt, brief, params, refs, status, provider, cost_estimate, parent_id, created_at, month)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)`,
   );
+  const brief = typeof req.brief === "string" && req.brief.trim() ? req.brief.trim() : null;
   for (const j of plan.jobs) {
     const id = crypto.randomUUID();
-    insert.run(id, batchId, plan.model.id, j.prompt, JSON.stringify(j.params), JSON.stringify(plan.refIds), plan.model.provider,
+    insert.run(id, batchId, plan.model.id, j.prompt, brief && brief !== j.prompt ? brief : null, JSON.stringify(j.params), JSON.stringify(plan.refIds), plan.model.provider,
       plan.estimate.usd, parentId, now(), monthKey());
     created.push(getJob(id)!);
   }

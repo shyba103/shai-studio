@@ -45,6 +45,27 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `);
 
+// The owner's own text (usually Hebrew) that the prompt assistant rewrote into this job's prompt.
+try {
+  db.exec("ALTER TABLE jobs ADD COLUMN brief TEXT");
+  // One-time backfill for images made before this column existed: the assistant call made for the same model
+  // shortly before a job is, almost always, the brief that produced its prompt.
+  db.exec(`
+    UPDATE jobs SET brief = (
+      SELECT a.prompt FROM jobs a
+      WHERE a.model = 'prompt-assistant'
+        AND json_extract(a.params, '$.for') = jobs.model
+        AND a.created_at <= jobs.created_at
+        AND a.created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', jobs.created_at, '-30 minutes')
+      ORDER BY a.created_at DESC LIMIT 1
+    )
+    WHERE model != 'prompt-assistant' AND prompt NOT GLOB '*[א-ת]*'
+  `);
+  db.exec("UPDATE jobs SET brief = NULL WHERE brief = prompt");
+} catch {
+  // Already present.
+}
+
 // Columns added after the first release (reference library).
 for (const column of ["hidden INTEGER NOT NULL DEFAULT 0", "last_used_at TEXT"]) {
   try {
@@ -91,6 +112,7 @@ export type JobRow = {
   batch_id: string | null;
   model: string;
   prompt: string;
+  brief: string | null;
   params: string;
   refs: string;
   status: string;

@@ -16,8 +16,16 @@ On first run the app creates `~/Studio/` with:
 
 - `.env` — paste your keys here (`FAL_KEY`, `ARK_API_KEY`), then restart. Never commit or share it.
 - `library/YYYY-MM/` — every output, plus a `.json` sidecar with prompt, params, references and cost.
-  Each output is also placed in `~/Downloads` as `Shai Studio <name>` (hard link — no extra disk space; override with `STUDIO_DOWNLOADS`).
+  Nothing is copied to `~/Downloads` automatically — use the Download button on an output.
 - `uploads/` — reference files (deduplicated by hash).
+
+## Backup
+
+Once a day the app copies `library/`, `uploads/` and a consistent snapshot of `studio.db` to
+`<Google Drive>/My Drive/Shai Studio Backup` (found automatically when Google Drive for desktop is installed;
+override with `STUDIO_BACKUP=/some/folder`). The copy is additive — nothing is deleted from the backup — and
+`.env` is never copied. The top bar shows when the last backup ran; clicking it backs up now.
+To restore: put the three items back into `~/Studio/` while the app is stopped.
 - `studio.db` — jobs, spend, settings (SQLite).
 
 ## Providers

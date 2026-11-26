@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { ASSIST_MAX_USD, assistPrompt } from "./assist.ts";
+import { backupState, runBackup, startBackups } from "./backup.ts";
 import { budgetState, spendReport } from "./budget.ts";
 import { config, paths } from "./config.ts";
 import { db, getAsset, getJob, getSetting, setSetting, type AssetRow, type JobRow } from "./db.ts";
@@ -75,7 +76,14 @@ route("GET", /^\/api\/state$/, () => ({
   libraryDir: paths.library,
   envFile: paths.env,
   assistMaxUsd: ASSIST_MAX_USD,
+  backup: backupState(),
 }));
+
+route("POST", /^\/api\/backup$/, async (req) => {
+  if (!isLocal(req)) throw new HttpError(403, "Local only");
+  await runBackup();
+  return backupState();
+});
 
 route("POST", /^\/api\/settings$/, async (req) => {
   const body = await readJsonBody(req);
@@ -317,7 +325,8 @@ function listen() {
       firstListen = false;
       const keys = keyStatus();
       console.log(`Shai Studio running at http://localhost:${config.port}${config.mock ? "  [MOCK MODE — no API calls, no cost]" : ""}`);
-      console.log(`Library: ${paths.library} · copies in ${paths.downloads}`);
+      console.log(`Library: ${paths.library}`);
+      console.log(`Backup: ${backupState().dir ?? "off (no Google Drive folder found; set STUDIO_BACKUP)"}`);
       console.log(`Keys (${paths.env}, picked up live): fal ${keys.fal ? "✓" : "✗ missing"} · ModelArk ${keys.modelark ? "✓" : "✗ missing"} · EvoLink ${keys.evolink ? "✓" : "– (optional)"}`);
     });
   if (server.listening) {
@@ -329,4 +338,5 @@ function listen() {
 }
 
 startWorker();
+if (!config.mock) startBackups();
 listen();

@@ -1,4 +1,5 @@
 const $ = (s) => document.querySelector(s);
+let assistBrief = null; // the owner's own text behind an assistant-written prompt (see the prompt assistant below)
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const usd = (n) => `$${(n ?? 0).toFixed(n < 1 ? 3 : 2)}`;
 const CONFIRM_ABOVE_USD = 20;
@@ -202,8 +203,37 @@ function renderRefs() {
   $("#dropText").textContent = hint;
 }
 
+// Camera originals (30-40 MB, 8K) are rejected by the providers' moderation ("use smaller media inputs") and add
+// nothing to the result, so big photos are shrunk in the browser before upload. Small files go up untouched.
+const REF_MAX_SIDE = 3072;
+const REF_MAX_BYTES = 6 * 1024 * 1024;
+async function shrinkImage(f) {
+  if (!/^image\/(jpeg|png|webp)$/.test(f.type)) return f;
+  let bmp;
+  try {
+    bmp = await createImageBitmap(f, { imageOrientation: "from-image" });
+    const scale = Math.min(1, REF_MAX_SIDE / Math.max(bmp.width, bmp.height));
+    if (scale === 1 && f.size <= REF_MAX_BYTES) return f;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bmp.width * scale);
+    canvas.height = Math.round(bmp.height * scale);
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff"; // JPEG has no transparency
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.9));
+    if (!blob || blob.size >= f.size) return f;
+    return new File([blob], f.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" });
+  } catch {
+    return f; // Not decodable here — upload as is and let the server decide.
+  } finally {
+    bmp?.close?.();
+  }
+}
+
 async function addFiles(files) {
-  for (const f of files) {
+  for (const original of files) {
+    const f = await shrinkImage(original);
     const placeholder = { uploading: true, name: f.name, kind: (f.type.split("/")[0] || "image") };
     state.refs.push(placeholder);
     renderRefs();
@@ -236,6 +266,7 @@ function request() {
     params: state.values,
     refs: state.refs.filter((a) => !a.uploading).map((a) => a.id),
     prompts: $("#shotList").checked ? text.split("\n") : [text],
+    brief: assistBrief || undefined,
     count: Number($("#count").value) || 1,
     vary_seed: $("#varySeed").checked,
   };
@@ -412,6 +443,7 @@ async function openDetail(id) {
         <div><span class="status ${j.status}">${j.status}</span> · <b>${esc(j.model)}</b></div>
         <div class="meta">${j.cost_actual != null ? `Cost ${usd(j.cost_actual)} (actual)` : `Cost ~${usd(j.cost_estimate)} (estimate)`} · ${new Date(j.created_at).toLocaleString()}</div>
         ${j.error ? `<div class="error">${esc(j.error)}</div>` : ""}
+        ${j.brief ? `<div class="meta">My original text</div><pre dir="auto">${esc(j.brief)}</pre><div class="meta">English prompt</div>` : ""}
         <pre>${esc(j.prompt || "(no prompt)")}</pre>
         <pre>${esc(JSON.stringify(j.params, null, 1))}</pre>
         ${j.refs.length ? `<div class="refs">${j.refs.map((a) => `<div class="ref">${a.kind === "image" ? `<img class="thumb" src="${a.url}">` : `<div class="thumb">${a.kind}</div>`}<div class="name">${esc(a.name)}</div></div>`).join("")}</div>` : ""}
@@ -452,6 +484,7 @@ async function detailAction(act, j) {
   }
   if (act === "rerun" || act === "vary") {
     $("#prompt").value = j.prompt;
+    offerBrief(j.brief);
     $("#shotList").checked = false;
     state.refs = j.refs;
     selectModel(j.model, act === "vary" ? { ...j.params, seed: null } : j.params);
@@ -551,6 +584,15 @@ $("#prompt").addEventListener("keydown", (e) => {
 // ---------------- prompt assistant ----------------
 
 let beforeAssist = null;
+// The owner's own text behind the English prompt now in the box. Saved with each generation so that
+// "Back to my text" still works when the image is reopened later.
+function offerBrief(brief) {
+  assistBrief = brief || null;
+  beforeAssist = assistBrief;
+  $("#assistUndo").hidden = !assistBrief;
+  $("#assistUndo").textContent = "↩ Back to my text";
+  $("#assistNote").textContent = "";
+}
 $("#assistBtn").onclick = async () => {
   const text = $("#prompt").value.trim();
   if (!text) return showError("Write what you want first (Hebrew is fine)");
@@ -564,6 +606,7 @@ $("#assistBtn").onclick = async () => {
       body: { model: state.model.id, params: state.values, refs: state.refs.filter((a) => !a.uploading).map((a) => a.id), text },
     });
     beforeAssist = text;
+    assistBrief = text;
     $("#prompt").value = r.prompt;
     $("#shotList").checked = false;
     $("#assistUndo").hidden = false;
@@ -582,6 +625,7 @@ $("#clearPrompt").onclick = () => {
   const text = $("#prompt").value;
   if (!text) return;
   beforeAssist = text;
+  assistBrief = null;
   $("#prompt").value = "";
   $("#assistUndo").hidden = false;
   $("#assistUndo").textContent = "↩ Restore text";
@@ -592,6 +636,7 @@ $("#clearPrompt").onclick = () => {
 
 $("#assistUndo").onclick = () => {
   if (beforeAssist != null) $("#prompt").value = beforeAssist;
+  assistBrief = null;
   $("#assistUndo").hidden = true;
   $("#assistUndo").textContent = "↩ Back to my text";
   $("#assistNote").textContent = "";
@@ -677,6 +722,30 @@ async function openRemote(update) {
 }
 $("#remoteBtn").onclick = () => openRemote().catch((e) => alert(e.message));
 
+// Backup chip: when the library was last copied to the cloud folder. Click (on the Mac itself) to back up now.
+function renderBackup(b) {
+  const btn = $("#backupBtn");
+  if (!b) return;
+  btn.hidden = false;
+  if (!b.dir) {
+    btn.textContent = "Backup off";
+    btn.title = "No Google Drive folder was found on this Mac. Install Google Drive for desktop, or set STUDIO_BACKUP.";
+    btn.onclick = () => alert(btn.title);
+    return;
+  }
+  const days = b.lastAt ? Math.floor((Date.now() - Date.parse(b.lastAt)) / 86_400_000) : null;
+  btn.textContent = b.error ? "Backup failed" : days == null ? "Backup: never" : days === 0 ? "Backed up today" : `Backed up ${days}d ago`;
+  btn.style.color = b.error || days == null || days > 2 ? "var(--warn)" : "";
+  btn.title = `${b.error ? `Last error: ${b.error}\n` : ""}Daily copy to ${b.dir}${b.lastAt ? `\nLast: ${new Date(b.lastAt).toLocaleString()}` : ""}\nClick to back up now.`;
+  btn.onclick = async () => {
+    btn.textContent = "Backing up…";
+    btn.disabled = true;
+    try { renderBackup(await api("/api/backup", { method: "POST" })); }
+    catch (e) { alert(e.message); renderBackup({ ...b, error: e.message }); }
+    finally { btn.disabled = false; }
+  };
+}
+
 // ---------------- boot ----------------
 
 async function boot() {
@@ -687,6 +756,7 @@ async function boot() {
   state.envFile = s.envFile;
   renderBalances([]);
   loadBalances();
+  renderBackup(s.backup);
   setInterval(loadBalances, 90_000);
   for (const m of s.models) {
     let group = [...$("#model").children].find((g) => g.label === m.group);
