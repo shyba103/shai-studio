@@ -177,7 +177,7 @@ function renderRefs() {
   $("#refs").innerHTML = state.refs.map((a, i) => {
     const thumb = a.uploading ? `<div class="thumb">…</div>`
       : a.kind === "image" ? `<img class="thumb" src="${a.url}">`
-      : a.kind === "video" ? `<video class="thumb" src="${a.url}#t=0.1" muted preload="metadata"></video>`
+      : a.kind === "video" ? videoThumb(a.url, 'class="thumb"')
       : `<div class="thumb">♪</div>`;
     const info = a.duration ? ` · ${a.duration.toFixed(1)}s` : "";
     return `<div class="ref ${a.uploading ? "uploading" : ""}">${thumb}<span class="tag ${labels[i].endsWith("frame") ? "frame" : ""}">${labels[i]}</span>
@@ -340,10 +340,74 @@ document.querySelectorAll(".tabs > button").forEach((b) => (b.onclick = () => sw
 $("#filterModel").onchange = () => loadJobs();
 $("#search").oninput = () => { clearTimeout(loadJobs.t); loadJobs.t = setTimeout(loadJobs, 250); };
 
+// Video thumbnails are still images, not <video> elements: Chrome allows only ~75 live players per page, and a
+// long queue plus the library used them all up, so the video in the detail view stayed blank. One frame of each
+// video is grabbed once (one player at a time), cached, and shown as an <img>.
+const BLANK = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
+const posters = new Map(); // video url → data URL (or null when the frame could not be read)
+let posterChain = Promise.resolve();
+function videoThumb(url, attrs = "") {
+  return `<img data-video="${url}" ${attrs} src="${posters.get(url) || BLANK}" style="background:#000">`;
+}
+function grabFrame(url) {
+  return new Promise((done) => {
+    const v = document.createElement("video");
+    let finished = false;
+    const finish = (data) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      v.removeAttribute("src");
+      v.load(); // releases the player
+      done(data);
+    };
+    const timer = setTimeout(() => finish(null), 20_000);
+    v.muted = true;
+    v.preload = "auto";
+    v.onloadedmetadata = () => (v.currentTime = Math.min(0.5, (v.duration || 1) / 2));
+    v.onseeked = () => {
+      try {
+        const scale = Math.min(1, 480 / Math.max(v.videoWidth, v.videoHeight));
+        const c = document.createElement("canvas");
+        c.width = Math.round(v.videoWidth * scale);
+        c.height = Math.round(v.videoHeight * scale);
+        c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+        finish(c.toDataURL("image/jpeg", 0.8));
+      } catch { finish(null); }
+    };
+    v.onerror = () => finish(null);
+    v.src = url;
+  });
+}
+function fillPosters(root = document) {
+  for (const img of root.querySelectorAll("img[data-video]")) {
+    const url = img.dataset.video;
+    if (posters.get(url)) { if (img.src !== posters.get(url)) img.src = posters.get(url); continue; }
+    if (posters.has(url)) continue; // being grabbed, or failed
+    posters.set(url, null);
+    posterChain = posterChain.then(() => grabFrame(url)).then((data) => {
+      if (!data) return;
+      posters.set(url, data);
+      for (const el of document.querySelectorAll("img[data-video]")) if (el.dataset.video === url) el.src = data;
+    });
+  }
+}
+new MutationObserver(() => fillPosters()).observe(document.body, { childList: true, subtree: true });
+// Library tiles play on hover: the still is swapped for a real player only while the pointer is on it.
+document.addEventListener("mouseover", (e) => {
+  const img = e.target.closest?.("img[data-video][data-hover]");
+  if (!img || img.style.display === "none") return;
+  const v = document.createElement("video");
+  Object.assign(v, { src: img.dataset.video, muted: true, loop: true, playsInline: true, autoplay: true });
+  img.style.display = "none";
+  img.after(v);
+  v.onmouseleave = () => { v.removeAttribute("src"); v.load(); v.remove(); img.style.display = ""; };
+});
+
 function mediaTag(o, attrs = "") {
   if (!o) return "";
   // #t=0.5 makes the browser show a real frame instead of the (often black) first frame.
-  return o.kind === "video" ? `<video src="${o.url}#t=0.5" ${attrs} muted playsinline preload="metadata"></video>`
+  return o.kind === "video" ? videoThumb(o.url, attrs)
     : o.kind === "audio" ? `<audio src="${o.url}" controls></audio>`
     : `<img src="${o.url}" loading="lazy">`;
 }
@@ -392,7 +456,7 @@ function renderJobs() {
   } else if (state.tab === "library") {
     const tiles = state.jobs.filter((j) => j.status === "done").flatMap((j) => j.outputs.map((o, i) => ({ j, o, i })));
     $("#library").innerHTML = tiles.length ? tiles.map(({ j, o }) => `
-      <div class="tile" data-id="${j.id}">${mediaTag(o, 'onmouseover="this.play()" onmouseout="this.pause()" loop')}
+      <div class="tile" data-id="${j.id}">${mediaTag(o, "data-hover")}
         <div class="cap">${esc(j.model)} · ${esc(j.prompt.slice(0, 60))}</div></div>`).join("") : `<div class="empty">Nothing generated yet.</div>`;
     $("#library").querySelectorAll(".tile").forEach((el) => (el.onclick = () => openDetail(el.dataset.id)));
   }
@@ -530,7 +594,7 @@ function renderMention() {
   box.hidden = false;
   box.innerHTML = mention.items.length ? mention.items.map(({ a, label }, i) => `
     <div class="mention-item ${i === mention.index ? "on" : ""}" data-i="${i}">
-      ${a.kind === "image" ? `<img src="${a.url}">` : a.kind === "video" ? `<video src="${a.url}#t=0.5" muted preload="metadata"></video>` : `<span class="audio">♪</span>`}
+      ${a.kind === "image" ? `<img src="${a.url}">` : a.kind === "video" ? videoThumb(a.url) : `<span class="audio">♪</span>`}
       <b>${esc(label)}</b><span class="name">${esc(a.name)}</span>
     </div>`).join("")
     : `<div class="mention-empty">${state.refs.length ? "These images are start / end frames — no @ label needed." : "No references yet — add one below, then type @."}</div>`;
@@ -659,7 +723,7 @@ async function openSaved() {
         <div class="saved-grid">${assets.length ? assets.map((a) => `
           <div class="saved-item ${on.has(a.id) ? "on" : ""}" data-id="${a.id}" title="${esc(a.name)}">
             ${a.kind === "image" ? `<img src="${a.url}" loading="lazy">`
-              : a.kind === "video" ? `<video src="${a.url}#t=0.5" muted preload="metadata"></video>`
+              : a.kind === "video" ? videoThumb(a.url)
               : `<div class="audio">♪</div>`}
             <span class="tag">${a.kind}${a.duration ? ` · ${a.duration.toFixed(0)}s` : ""}</span>
             <button class="x" data-hide="${a.id}" title="Remove from saved">×</button>
