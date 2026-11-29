@@ -350,6 +350,72 @@ const seedanceEvolink: ModelDef = {
   },
 };
 
+// ---------- MAGI-2 (Sand AI) via EvoLink: 4–30 s, 1080p only, native audio, billed per output second ----------
+// Price from evolink.ai/pricing on 2026-11-29 ("from $0.080 / output sec"); the job records what EvoLink billed.
+const MAGI2_USD_PER_SECOND = 0.08;
+
+const magi2: ModelDef = {
+  id: "magi-2-evolink",
+  label: "MAGI-2 · EvoLink (up to 30 s, cheap)",
+  group: "Video — people OK",
+  kind: "video",
+  provider: "evolink",
+  refs: { image: 10, video: 5, audio: 5 },
+  params: [
+    { key: "ratio", label: "Aspect", type: "select", options: ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9"], default: "9:16" },
+    { key: "duration", label: "Seconds", type: "number", min: 4, max: 30, default: 5 },
+    { key: "generate_audio", label: "Audio", type: "boolean", default: true },
+    {
+      key: "image_role",
+      label: "Images as",
+      type: "select",
+      options: ["reference", "first_frame", "first_last"],
+      default: "reference",
+      help: "reference = up to 10 images, 5 videos, 5 audio clips; first_frame / first_last = animate from frames",
+    },
+  ],
+  note: "Sand AI's MAGI-2 through EvoLink: 1080p with sound, 4–30 seconds in one clip, about a tenth of the Seedance price. New model — compare quality before relying on it. Needs EVOLINK_API_KEY.",
+  validate(p, refs) {
+    if (p.image_role === "first_frame" && refs.image.length !== 1) throw new Error("first_frame needs exactly 1 image");
+    if (p.image_role === "first_last" && refs.image.length !== 2) throw new Error("first_last needs exactly 2 images (first, last)");
+    if (p.image_role !== "reference") {
+      if (refs.video.length || refs.audio.length) throw new Error("Video/audio references only work with image_role = reference");
+      if (p.ratio === "21:9") throw new Error("21:9 is not available when animating from frames — pick another aspect");
+    }
+    for (const kind of ["video", "audio"] as const) {
+      const total = refs[kind].reduce((sum, a) => sum + (a.duration ?? 0), 0);
+      if (total > 30) throw new Error(`MAGI-2 accepts at most 30 s of ${kind} references in total (you have ${total.toFixed(0)} s)`);
+      const bad = refs[kind].find((a) => a.duration != null && a.duration < 2);
+      if (bad) throw new Error(`"${bad.name}" is shorter than 2 s — MAGI-2 needs ${kind} references of 2–30 s`);
+    }
+  },
+  estimate(p) {
+    return { usd: MAGI2_USD_PER_SECOND * p.duration, approx: true, lines: [`${p.duration}s × $${MAGI2_USD_PER_SECOND.toFixed(2)}/s (1080p, audio included)`], warnings: [] };
+  },
+  build(prompt, p, refs) {
+    const body: Record<string, unknown> = { prompt, duration: p.duration, quality: "1080p", aspect_ratio: p.ratio, generate_audio: p.generate_audio };
+    const hasRefs = refs.image.length + refs.video.length + refs.audio.length > 0;
+    if (!hasRefs) return { provider: "evolink", body: { ...body, model: "magi-2-text-to-video" } };
+    if (p.image_role !== "reference") {
+      return { provider: "evolink", body: { ...body, model: "magi-2-image-to-video", image_urls: refs.image.map(url) } };
+    }
+    return {
+      provider: "evolink",
+      body: {
+        ...body,
+        model: "magi-2-reference-to-video",
+        ...(refs.image.length ? { image_urls: refs.image.map(url) } : {}),
+        ...(refs.video.length ? { video_urls: refs.video.map(url) } : {}),
+        ...(refs.audio.length ? { audio_urls: refs.audio.map(url) } : {}),
+      },
+    };
+  },
+  actualCost(result) {
+    const usd = result?.usage?.cost?.usd;
+    return typeof usd === "number" ? usd : undefined;
+  },
+};
+
 // ---------- Seedance 2.0 via EvoLink (cheaper route for shots with human references) ----------
 // Per second: standard 480p .093 / 720p .199 / 1080p .497 (with video input .057 / .121 / .302, input seconds billed too).
 // Fast (≤720p) listed at .074 / .161; EvoLink runs time-limited discounts below that, so this is an upper estimate.
@@ -767,7 +833,7 @@ function topazFactor(target: string, shortSide: number) {
 // Menu order. The owner mostly shoots people, so Seedance through EvoLink (which accepts them) is the default,
 // followed by the cheaper MiniMax and Kling; ModelArk's cheaper Seedance is kept for references without people.
 export const MODELS: ModelDef[] = [
-  seedance20Evolink, seedanceEvolink, minimax, klingV3,
+  seedance20Evolink, seedanceEvolink, magi2, minimax, klingV3,
   seedance20, seedanceModelArk, seedanceFal,
   gptImage("sunburst"), gptImage("flare"), nanoBanana21, nanoBanana,
   topaz,

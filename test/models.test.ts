@@ -180,3 +180,18 @@ test("Nano Banana 2.1 uses the new endpoints and prices", () => {
   assert.equal(edit.endpoint, "google/nano-banana-2.1/edit");
   assert.equal(edit.input.thinking_level, "medium");
 });
+
+test("MAGI-2 via EvoLink: $0.08 per second and one model id per mode", () => {
+  const m = getModel("magi-2-evolink");
+  const p = normalizeParams(m, { duration: 10 });
+  close(m.estimate(p, refs()).usd, 0.8);
+  assert.equal((m.build("x", p, refs()) as any).body.model, "magi-2-text-to-video");
+  const ref = m.build("x", p, refs({ image: [asset("image")], audio: [asset("audio", { duration: 12 })] })) as any;
+  assert.equal(ref.body.model, "magi-2-reference-to-video");
+  assert.equal(ref.body.quality, "1080p");
+  assert.deepEqual(ref.body.audio_urls, ["https://cdn.test/audio"]);
+  const frames = normalizeParams(m, { image_role: "first_last" });
+  assert.throws(() => m.validate!(frames, refs({ image: [asset("image")] })), /exactly 2 images/);
+  assert.equal((m.build("x", frames, refs({ image: [asset("image"), asset("image")] })) as any).body.model, "magi-2-image-to-video");
+  assert.throws(() => m.validate!(p, refs({ video: [asset("video", { duration: 20 }), asset("video", { duration: 15 })] })), /at most 30 s/);
+});
