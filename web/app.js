@@ -213,7 +213,8 @@ async function shrinkImage(f) {
   try {
     bmp = await createImageBitmap(f, { imageOrientation: "from-image" });
     const scale = Math.min(1, REF_MAX_SIDE / Math.max(bmp.width, bmp.height));
-    if (scale === 1 && f.size <= REF_MAX_BYTES) return f;
+    // WebP is re-saved as JPEG even when small: some video providers cannot read it as a reference.
+    if (scale === 1 && f.size <= REF_MAX_BYTES && f.type !== "image/webp") return f;
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(bmp.width * scale);
     canvas.height = Math.round(bmp.height * scale);
@@ -222,7 +223,7 @@ async function shrinkImage(f) {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.9));
-    if (!blob || blob.size >= f.size) return f;
+    if (!blob || (blob.size >= f.size && f.type !== "image/webp")) return f;
     return new File([blob], f.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" });
   } catch {
     return f; // Not decodable here — upload as is and let the server decide.

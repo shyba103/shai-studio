@@ -150,7 +150,13 @@ async function check(job: JobRow) {
   const r = await poll(job.provider, job.provider_request_id!, meta);
   if (r.state === "pending") return;
   if (r.state === "failed") {
-    updateJob(job.id, { status: "failed", error: r.error, finished_at: now() });
+    let error = r.error;
+    // The provider could not download a reference: forget the hosted copies so the next try uploads them afresh.
+    if (/could not be fetched|inaccessible/i.test(error ?? "")) {
+      for (const id of JSON.parse(job.refs) as string[]) db.prepare("UPDATE assets SET remote_url = NULL WHERE id = ?").run(id);
+      error = `${error} — Shai Studio will upload the references again: click Reuse. If it fails twice, one of the reference files is in a format this provider rejects (re-add it as JPG or PNG).`;
+    }
+    updateJob(job.id, { status: "failed", error, finished_at: now() });
     return;
   }
   updateJob(job.id, { status: "downloading" });

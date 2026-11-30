@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import { config, secret, type SecretName } from "./config.ts";
 import type { AssetRow } from "./db.ts";
 import type { ProviderCall } from "./models.ts";
@@ -46,7 +47,8 @@ export async function falUpload(asset: AssetRow): Promise<string> {
   const init = await fetch(`${FAL_REST}/storage/upload/initiate?storage_type=fal-cdn-v3`, {
     method: "POST",
     headers: falHeaders(),
-    body: JSON.stringify({ content_type: asset.mime, file_name: asset.name }),
+    // Plain ASCII name: some providers fail to fetch URLs with spaces, brackets or Hebrew letters in them.
+    body: JSON.stringify({ content_type: asset.mime, file_name: `${asset.sha256.slice(0, 16)}${path.extname(asset.path).toLowerCase()}` }),
   });
   const data = await readJson(init);
   if (!init.ok) {
