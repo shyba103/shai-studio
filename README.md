@@ -2,6 +2,22 @@
 
 Personal, local AI image/video studio. Direct provider APIs instead of Higgsfield: see the price before every run, hard monthly cap, job queue, and every result saved automatically to a local library.
 
+## Set up your own copy
+
+Every copy is private to the computer it runs on: your own API keys, your own balance, your own library.
+Nothing in this repository contains anyone's keys or files.
+
+1. Install [Node.js 24 or newer](https://nodejs.org).
+2. Download the code: `git clone https://github.com/shyba103/shai-studio.git` (or *Code → Download ZIP* on GitHub).
+3. In the folder, run `npm start` and open http://localhost:4477.
+4. The first run creates `~/Studio/.env`. Open it in a text editor and paste your own keys (no restart needed):
+   - `FAL_KEY` — https://fal.ai/dashboard/keys (images, MiniMax, Kling, upscaling, reference hosting). Needed for most things.
+   - `EVOLINK_API_KEY` — https://evolink.ai (Seedance with people in references, MAGI-2). Optional.
+   - `ARK_API_KEY` — https://console.byteplus.com/ark (Seedance direct, cheapest). Optional.
+5. Top bar → **Cap**: set a monthly spending limit. Nothing runs until one is set.
+
+Each provider bills your own account; the price is shown before every run.
+
 ## Run
 
 Requires Node 24+ (no npm install — zero dependencies).
