@@ -787,6 +787,53 @@ async function openRemote(update) {
 }
 $("#remoteBtn").onclick = () => openRemote().catch((e) => alert(e.message));
 
+// ---------------- keys ----------------
+
+const KEY_FIELDS = [
+  ["FAL_KEY", "fal", "fal.ai", "https://fal.ai/dashboard/keys", "Images, MiniMax, Kling, upscaling, the prompt assistant and hosting of reference files. Needed for almost everything."],
+  ["EVOLINK_API_KEY", "evolink", "EvoLink", "https://evolink.ai", "Optional. Seedance with people in the references, and MAGI-2."],
+  ["ARK_API_KEY", "modelark", "BytePlus ModelArk", "https://console.byteplus.com/ark", "Optional. Seedance direct — the cheapest route."],
+];
+function openKeys(firstRun = false) {
+  const dlg = $("#keysDlg");
+  dlg.innerHTML = `
+    <div class="body">
+      <h2>${firstRun ? "Welcome — add your API keys" : "Your API keys"}</h2>
+      <p>Shai Studio works with your own accounts at the AI providers: you pay them directly and see the price before every
+        run. Create a key on the provider's site, paste it here and press Save. Keys are stored only on this computer
+        (${esc(state.envFile)}) and are never shown again.</p>
+      ${KEY_FIELDS.map(([name, id, label, url, help]) => `
+        <label class="field">
+          <span>${label} ${state.keys[id] ? `<b style="color:var(--good)">✓ saved</b>` : `<b style="color:var(--warn)">not set</b>`}
+            · <a href="${url}" target="_blank" rel="noopener">get a key</a></span>
+          <input type="password" data-key="${name}" autocomplete="off" spellcheck="false" placeholder="${state.keys[id] ? "leave empty to keep the saved key" : "paste the key here"}">
+          <small class="note" style="margin:4px 0 0">${help}</small>
+        </label>`).join("")}
+      <p id="keysError" class="error" hidden></p>
+      <div class="actions">
+        <button class="ghost" id="keysClose">Close</button>
+        <button class="primary" id="keysSave">Save</button>
+      </div>
+    </div>`;
+  $("#keysClose").onclick = () => dlg.close();
+  $("#keysSave").onclick = async () => {
+    const body = {};
+    for (const input of dlg.querySelectorAll("input[data-key]")) if (input.value.trim()) body[input.dataset.key] = input.value.trim();
+    try {
+      if (Object.keys(body).length) {
+        state.keys = (await api("/api/keys", { method: "POST", body })).keys;
+        loadBalances(true);
+      }
+      dlg.close();
+    } catch (e) {
+      $("#keysError").textContent = e.message;
+      $("#keysError").hidden = false;
+    }
+  };
+  if (!dlg.open) dlg.showModal();
+}
+$("#keysBtn").onclick = () => openKeys();
+
 // Backup chip: when the library was last copied to the cloud folder. Click (on the Mac itself) to back up now.
 function renderBackup(b) {
   const btn = $("#backupBtn");
@@ -822,6 +869,7 @@ async function boot() {
   renderBalances([]);
   loadBalances();
   renderBackup(s.backup);
+  if (!s.mock && !Object.values(s.keys).some(Boolean)) openKeys(true);
   setInterval(loadBalances, 90_000);
   for (const m of s.models) {
     let group = [...$("#model").children].find((g) => g.label === m.group);

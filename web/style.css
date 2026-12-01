@@ -75,7 +75,7 @@ button { cursor: pointer; }
 .field.small { width: 110px; margin: 0; }
 .inline { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; text-transform: none; letter-spacing: 0; font-weight: 500; }
 input[type=checkbox] { accent-color: var(--violet); }
-input[type=text], input[type=number], input[type=search], select, textarea {
+input[type=text], input[type=number], input[type=search], input[type=password], select, textarea {
   background: rgba(0, 0, 0, 0.28); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; width: 100%;
   transition: border-color .15s, box-shadow .15s;
 }

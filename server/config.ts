@@ -55,3 +55,23 @@ export function secret(name: SecretName): string | undefined {
   }
   return envCache.values[name] || process.env[name] || undefined;
 }
+
+const SECRET_NAMES: SecretName[] = ["FAL_KEY", "ARK_API_KEY", "EVOLINK_API_KEY", "FAL_ADMIN_KEY"];
+
+/** Saves keys typed into the app's Keys screen to ~/Studio/.env. An empty string removes a key. Values are never returned. */
+export function saveSecrets(values: Record<string, unknown>) {
+  let text = fs.existsSync(paths.env) ? fs.readFileSync(paths.env, "utf8") : "";
+  for (const name of SECRET_NAMES) {
+    const raw = values[name];
+    if (typeof raw !== "string") continue;
+    const value = raw.trim();
+    if (/[\r\n\s"'#]/.test(value) || value.length > 400) throw new Error(`${name} does not look like a key — paste it without spaces or quotes`);
+    const line = `${name}=${value}`;
+    const existing = new RegExp(`^\\s*${name}\\s*=.*$`, "m");
+    text = existing.test(text) ? text.replace(existing, () => line) : `${text.replace(/\n*$/, "\n")}${line}\n`;
+    if (value) process.env[name] = value;
+    else delete process.env[name];
+  }
+  fs.writeFileSync(paths.env, text, { mode: 0o600 });
+  envCache = { mtimeMs: 0, values: {} };
+}

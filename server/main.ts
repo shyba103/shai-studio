@@ -7,7 +7,7 @@ import { pipeline } from "node:stream/promises";
 import { ASSIST_MAX_USD, assistPrompt } from "./assist.ts";
 import { backupState, runBackup, startBackups } from "./backup.ts";
 import { budgetState, spendReport } from "./budget.ts";
-import { config, paths } from "./config.ts";
+import { config, paths, saveSecrets } from "./config.ts";
 import { db, getAsset, getJob, getSetting, setSetting, type AssetRow, type JobRow } from "./db.ts";
 import { cancelJob, createJobs, planJobs, startWorker } from "./jobs.ts";
 import { libraryPath, registerAsset } from "./library.ts";
@@ -93,6 +93,13 @@ route("POST", /^\/api\/settings$/, async (req) => {
     setSetting("monthly_cap_usd", String(cap));
   }
   return budgetState();
+});
+
+// Keys screen: the owner pastes provider keys in the browser instead of editing ~/Studio/.env by hand.
+route("POST", /^\/api\/keys$/, async (req) => {
+  if (!isLocal(req)) throw new HttpError(403, "Keys can only be changed on the computer running Shai Studio");
+  saveSecrets(await readJsonBody(req));
+  return { keys: keyStatus() };
 });
 
 route("GET", /^\/api\/balances$/, async (_req, _res, _p, url) => ({ balances: await balances(url.searchParams.get("fresh") === "1") }));
