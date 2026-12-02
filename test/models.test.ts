@@ -212,3 +212,21 @@ test("Voice models are priced by the text and lip sync by clip length", () => {
   close(getModel("veed-lipsync").estimate({}, pair).usd, 0.2);
   assert.deepEqual((sync.build("", normalizeParams(sync, {}), pair) as any).input, { video_url: "https://cdn.test/video", audio_url: "https://cdn.test/audio", sync_mode: "cut_off" });
 });
+
+test("Grok Imagine routes by mode, renames @Image labels and prices per second", () => {
+  const m = getModel("grok-imagine-1.5");
+  const p = normalizeParams(m, { duration: 10, resolution: "720p" });
+  close(m.estimate(p, refs()).usd, 1.4);
+  assert.equal((m.build("x", p, refs()) as any).endpoint, "xai/grok-imagine-video/v1.5/text-to-video");
+  const two = refs({ image: [asset("image"), asset("image")] });
+  close(m.estimate(p, two).usd, 1.42);
+  const ref = m.build("@Image 1 hugs @Image2", p, two) as any;
+  assert.equal(ref.endpoint, "xai/grok-imagine-video/v1.5/reference-to-video");
+  assert.equal(ref.input.prompt, "<IMAGE_0> hugs <IMAGE_1>");
+  assert.throws(() => m.validate!(normalizeParams(m, { resolution: "1080p" }), two), /720p/);
+  const frames = m.build("x", normalizeParams(m, { image_role: "first_last" }), two) as any;
+  assert.equal(frames.endpoint, "xai/grok-imagine-video/v1.5/image-to-video");
+  assert.ok(frames.input.end_image_url);
+  const ext = getModel("grok-extend");
+  close(ext.estimate(normalizeParams(ext, {}), refs({ video: [asset("video", { duration: 6 })] })).usd, 0.48);
+});

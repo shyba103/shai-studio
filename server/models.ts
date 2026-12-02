@@ -828,6 +828,99 @@ const topaz: ModelDef = {
   },
 };
 
+// ---------- Grok Imagine Video 1.5 (xAI) through fal ----------
+// Prices from the fal model pages, 2026-12-02. xAI bills a request it refuses on content grounds.
+const GROK_RATE: Record<string, number> = { "480p": 0.08, "720p": 0.14, "1080p": 0.25 };
+const GROK_MODERATION_WARNING = "xAI still charges when it refuses a request on content grounds";
+
+const grok: ModelDef = {
+  id: "grok-imagine-1.5",
+  label: "Grok Imagine 1.5 · fal (xAI)",
+  group: "Video — Grok",
+  kind: "video",
+  provider: "fal",
+  refs: { image: 7 },
+  params: [
+    { key: "resolution", label: "Resolution", type: "select", options: ["480p", "720p", "1080p"], default: "720p", help: "reference mode: 480p or 720p only" },
+    { key: "ratio", label: "Aspect", type: "select", options: ["9:16", "16:9", "1:1", "4:3", "3:4", "3:2", "2:3", "21:9", "5:2"], default: "9:16", help: "frame modes follow the image" },
+    { key: "duration", label: "Seconds", type: "number", min: 1, max: 15, default: 6 },
+    { key: "generate_audio", label: "Audio", type: "boolean", default: true },
+    {
+      key: "image_role",
+      label: "Images as",
+      type: "select",
+      options: ["reference", "first_frame", "first_last"],
+      default: "reference",
+      help: "reference = up to 7 images (@Image 1…); first_frame / first_last = animate from frames",
+    },
+  ],
+  note: "xAI's Grok Imagine Video 1.5 with native sound and speech, up to 15 s. Note: xAI charges even when it refuses a request.",
+  validate(p, refs) {
+    if (p.image_role === "first_frame" && refs.image.length !== 1) throw new Error("first_frame needs exactly 1 image");
+    if (p.image_role === "first_last" && refs.image.length !== 2) throw new Error("first_last needs exactly 2 images (first, last)");
+    if (p.image_role === "reference" && refs.image.length && p.resolution === "1080p") throw new Error("Grok reference mode goes up to 720p — pick 480p or 720p");
+  },
+  estimate(p, refs) {
+    const rate = GROK_RATE[p.resolution];
+    const images = refs.image.length;
+    return {
+      usd: rate * p.duration + 0.01 * images,
+      approx: false,
+      lines: [`${p.duration}s × $${rate.toFixed(2)}/s (${p.resolution})${images ? ` + ${images} image(s) × $0.01` : ""}`],
+      warnings: [GROK_MODERATION_WARNING],
+    };
+  },
+  build(prompt, p, refs) {
+    const input: Record<string, unknown> = { prompt, duration: p.duration, resolution: p.resolution, generate_audio: p.generate_audio };
+    if (!refs.image.length) {
+      return { provider: "fal", endpoint: "xai/grok-imagine-video/v1.5/text-to-video", input: { ...input, aspect_ratio: p.ratio } };
+    }
+    if (p.image_role !== "reference") {
+      input.image_url = url(refs.image[0]);
+      if (refs.image[1]) input.end_image_url = url(refs.image[1]);
+      return { provider: "fal", endpoint: "xai/grok-imagine-video/v1.5/image-to-video", input };
+    }
+    // The studio labels references "@Image 1…"; Grok 1.5 expects <IMAGE_0>, <IMAGE_1>, …
+    input.prompt = prompt.replace(/@Image\s*(\d+)/gi, (_m, n) => `<IMAGE_${Number(n) - 1}>`);
+    return {
+      provider: "fal",
+      endpoint: "xai/grok-imagine-video/v1.5/reference-to-video",
+      input: { ...input, aspect_ratio: p.ratio, reference_image_urls: refs.image.map(url) },
+    };
+  },
+};
+
+// Extend: continues a 2–15 s clip; the result is the original plus the new part. Priced at the 720p rate to be safe.
+const grokExtend: ModelDef = {
+  id: "grok-extend",
+  label: "Grok Extend video · fal (xAI)",
+  group: "Video — Grok",
+  kind: "video",
+  provider: "fal",
+  refs: { video: 1 },
+  params: [{ key: "duration", label: "Add seconds", type: "number", min: 2, max: 10, default: 6 }],
+  note: "Add one video (2–15 s, MP4) and describe what happens next. Returns the original with the continuation attached. xAI charges even when it refuses a request.",
+  validate(_p, refs) {
+    if (refs.video.length !== 1) throw new Error("Grok Extend needs exactly 1 video");
+    const d = refs.video[0].duration;
+    if (d != null && (d < 2 || d > 15)) throw new Error(`Grok Extend takes a video of 2–15 s (this one is ${d.toFixed(1)} s)`);
+  },
+  estimate(p, refs) {
+    const warnings = [GROK_MODERATION_WARNING];
+    const input = refs.video[0]?.duration ?? 15;
+    if (refs.video[0] && refs.video[0].duration == null) warnings.push("Unknown video length; assuming 15 s");
+    return {
+      usd: 0.07 * p.duration + 0.01 * input,
+      approx: true,
+      lines: [`${p.duration}s new × $0.07/s + ${input.toFixed(1)}s input × $0.01/s`],
+      warnings,
+    };
+  },
+  build(prompt, p, refs) {
+    return { provider: "fal", endpoint: "xai/grok-imagine-video/extend-video", input: { prompt, duration: p.duration, video_url: url(refs.video[0]) } };
+  },
+};
+
 // ---------- Voice (text to speech) ----------
 // The prompt box holds the exact text to speak, in any language. Prices from the fal model pages, 2026-12-02.
 
@@ -948,6 +1041,7 @@ export const MODELS: ModelDef[] = [
   seedance20Evolink, seedanceEvolink, magi2, minimax, klingV3,
   seedance20, seedanceModelArk, seedanceFal,
   gptImage("sunburst"), gptImage("flare"), nanoBanana21, nanoBanana,
+  grok, grokExtend,
   elevenV3, geminiTts, sync3, veedLipsync,
   topaz,
 ];

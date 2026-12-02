@@ -58,6 +58,8 @@ To restore: put the three items back into `~/Studio/` while the app is stopped.
 | BytePlus ModelArk | Seedance 2.5 (direct, cheapest, native 1080p) | `ARK_API_KEY` |
 | fal.ai | GPT Image 2.5, Nano Banana 2.1 / 2, MiniMax H3, Kling v3, Topaz upscale, Seedance fallback, and hosting reference files | `FAL_KEY` |
 
+**Grok Imagine 1.5** (xAI, through `FAL_KEY`): text, first/last frame or up to 7 reference images, 1–15 s with sound; *Grok Extend* continues a clip. xAI bills requests it refuses.
+
 **Voice & lip sync** (all through `FAL_KEY`): *ElevenLabs v3* and *Google Gemini TTS* turn the text in the prompt box into
 speech (Hebrew works); *sync-3* and *VEED Lipsync* take one video and one audio clip and return the video speaking it.
 Typical flow: make the voice → open it → **Use as reference** → pick a lip sync model → add the video → Generate.
