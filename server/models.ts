@@ -31,7 +31,9 @@ export type ModelDef = {
   label: string;
   /** Menu section. */
   group: string;
-  kind: "image" | "video";
+  kind: "image" | "video" | "audio";
+  /** The model works from its references alone; the prompt box is ignored. */
+  noPrompt?: boolean;
   provider: "fal" | "modelark" | "evolink";
   refs: { image?: number; video?: number; audio?: number };
   params: ParamSpec[];
@@ -42,7 +44,8 @@ export type ModelDef = {
   draftTtlHours?: number;
   /** Throws on invalid combinations so nothing is sent (or charged) for a bad request. */
   validate?(p: Params, refs: Refs): void;
-  estimate(p: Params, refs: Refs): Estimate;
+  /** `prompt` is the longest prompt of the request (text-to-speech is priced by its length). */
+  estimate(p: Params, refs: Refs, prompt?: string): Estimate;
   build(prompt: string, p: Params, refs: Refs): ProviderCall;
   /** Exact cost from the provider response, when the provider reports usage. */
   actualCost?(result: any, p: Params, refs: Refs): number | undefined;
@@ -787,6 +790,7 @@ const topaz: ModelDef = {
     },
     { key: "fps60", label: "60 fps", type: "boolean", default: false },
   ],
+  noPrompt: true,
   note: "Prompt is ignored. Pick a video from the library (Upscale button) or upload one.",
   validate(_p, refs) {
     if (refs.video.length !== 1) throw new Error("Topaz needs exactly 1 video");
@@ -824,6 +828,114 @@ const topaz: ModelDef = {
   },
 };
 
+// ---------- Voice (text to speech) ----------
+// The prompt box holds the exact text to speak, in any language. Prices from the fal model pages, 2026-12-02.
+
+const elevenV3: ModelDef = {
+  id: "elevenlabs-v3",
+  label: "ElevenLabs v3 · voice from text",
+  group: "Voice & lip sync",
+  kind: "audio",
+  provider: "fal",
+  refs: {},
+  params: [
+    {
+      key: "voice",
+      label: "Voice",
+      type: "select",
+      options: ["Rachel", "Aria", "Roger", "Sarah", "Laura", "Charlie", "George", "Callum", "River", "Liam", "Charlotte", "Alice", "Matilda", "Will", "Jessica", "Eric", "Chris", "Brian", "Daniel", "Lily", "Bill"],
+      default: "George",
+    },
+    { key: "language", label: "Language", type: "select", options: ["auto", "he", "en", "es", "fr", "de", "nl", "ar", "ru"], default: "auto", help: "auto = detected from the text" },
+    { key: "stability", label: "Stability", type: "number", min: 0, max: 1, default: 0.5, help: "lower = more expressive, higher = more even" },
+  ],
+  note: "Type the exact words to speak (Hebrew is fine). Emotion tags like [laughs] or [whispers] work inside the text. Use the result as the audio for a lip sync.",
+  estimate(_p, _refs, prompt = "") {
+    return { usd: (prompt.length / 1000) * 0.1, approx: false, lines: [`${prompt.length} characters × $0.10 per 1,000`], warnings: [] };
+  },
+  build(prompt, p) {
+    const input: Record<string, unknown> = { text: prompt, voice: p.voice, stability: p.stability };
+    if (p.language !== "auto") input.language_code = p.language;
+    return { provider: "fal", endpoint: "fal-ai/elevenlabs/tts/eleven-v3", input };
+  },
+};
+
+const GEMINI_VOICES = ["Kore", "Achernar", "Achird", "Algenib", "Algieba", "Alnilam", "Aoede", "Autonoe", "Callirrhoe", "Charon", "Despina", "Enceladus", "Erinome", "Fenrir", "Gacrux", "Iapetus", "Laomedeia", "Leda", "Orus", "Pulcherrima", "Puck", "Rasalgethi", "Sadachbia", "Sadaltager", "Schedar", "Sulafat", "Umbriel", "Vindemiatrix", "Zephyr", "Zubenelgenubi"];
+const GEMINI_LANGUAGES = ["auto", "Hebrew (Israel)", "English (US)", "English (UK)", "Spanish (Spain)", "French (France)", "German (Germany)", "Dutch (Netherlands)", "Arabic (World)", "Russian (Russia)"];
+
+const geminiTts: ModelDef = {
+  id: "gemini-tts",
+  label: "Google Gemini TTS · voice from text",
+  group: "Voice & lip sync",
+  kind: "audio",
+  provider: "fal",
+  refs: {},
+  params: [
+    { key: "voice", label: "Voice", type: "select", options: GEMINI_VOICES, default: "Kore" },
+    { key: "quality", label: "Quality", type: "select", options: ["flash", "pro"], default: "flash", help: "pro = best quality, double price" },
+    { key: "language", label: "Language", type: "select", options: GEMINI_LANGUAGES, default: "auto", help: "auto = detected from the text" },
+  ],
+  note: "Type the exact words to speak (Hebrew is fine). Direct the delivery inside the text, e.g. \"Say warmly and slowly: …\" or [whispering], [excited].",
+  estimate(p, _refs, prompt = "") {
+    // Billed by tokens: $0.50 / M input, $10 / M output (×2 for pro). Speech is about 25 output tokens per second
+    // and roughly 14 characters per second, so this is an upper-leaning estimate.
+    const seconds = Math.max(1, prompt.length / 14);
+    const usd = ((prompt.length / 3) * 0.5 + seconds * 25 * 10) / 1e6 * (p.quality === "pro" ? 2 : 1);
+    return { usd, approx: true, lines: [`about ${Math.round(seconds)}s of speech (${p.quality})`], warnings: [] };
+  },
+  build(prompt, p) {
+    const input: Record<string, unknown> = { prompt, voice: p.voice, model: p.quality === "pro" ? "gemini-2.5-pro-tts" : "gemini-2.5-flash-tts" };
+    if (p.language !== "auto") input.language_code = p.language;
+    return { provider: "fal", endpoint: "fal-ai/gemini-tts", input };
+  },
+};
+
+// ---------- Lip sync: one video + one audio clip → the same video speaking that audio ----------
+
+function lipsyncSeconds(refs: Refs, warnings: string[]) {
+  const v = refs.video[0];
+  const a = refs.audio[0];
+  if (v?.duration == null && a?.duration == null) {
+    warnings.push("Unknown clip length; assuming 15 s");
+    return 15;
+  }
+  // The result is as long as the shorter clip in cut_off mode; price for the longer one to stay on the safe side.
+  return Math.max(v?.duration ?? 0, a?.duration ?? 0);
+}
+
+function lipsync(id: string, label: string, endpoint: string, usdPerMinute: number, modes: boolean): ModelDef {
+  return {
+    id,
+    label,
+    group: "Voice & lip sync",
+    kind: "video",
+    provider: "fal",
+    refs: { video: 1, audio: 1 },
+    noPrompt: true,
+    params: modes
+      ? [{ key: "sync_mode", label: "If lengths differ", type: "select", options: ["cut_off", "loop", "bounce", "silence", "remap"], default: "cut_off", help: "cut_off = stop at the shorter clip; loop / bounce = repeat the video; remap = retime the video to the audio" }]
+      : [],
+    note: "Add one video of the person and one audio clip (upload, or a voice made here → Use as reference). Prompt is ignored.",
+    validate(_p, refs) {
+      if (refs.video.length !== 1 || refs.audio.length !== 1) throw new Error("Lip sync needs exactly 1 video and 1 audio clip");
+    },
+    estimate(_p, refs) {
+      const warnings: string[] = [];
+      if (!refs.video.length || !refs.audio.length) return { usd: 0, approx: true, lines: ["Add a video and an audio clip to price the lip sync"], warnings };
+      const seconds = lipsyncSeconds(refs, warnings);
+      return { usd: (seconds / 60) * usdPerMinute, approx: true, lines: [`${seconds.toFixed(1)}s × $${usdPerMinute.toFixed(2)} per minute`], warnings };
+    },
+    build(_prompt, p, refs) {
+      const input: Record<string, unknown> = { video_url: url(refs.video[0]), audio_url: url(refs.audio[0]) };
+      if (modes) input.sync_mode = p.sync_mode;
+      return { provider: "fal", endpoint, input };
+    },
+  };
+}
+
+const sync3 = lipsync("sync-3", "sync-3 Lipsync · best quality", "fal-ai/sync-lipsync/v3", 8, true);
+const veedLipsync = lipsync("veed-lipsync", "VEED Lipsync · cheap", "veed/lipsync", 0.4, false);
+
 function topazFactor(target: string, shortSide: number) {
   if (target === "2x") return 2;
   return Math.max(1, (target === "4k" ? 2160 : 1080) / shortSide);
@@ -836,6 +948,7 @@ export const MODELS: ModelDef[] = [
   seedance20Evolink, seedanceEvolink, magi2, minimax, klingV3,
   seedance20, seedanceModelArk, seedanceFal,
   gptImage("sunburst"), gptImage("flare"), nanoBanana21, nanoBanana,
+  elevenV3, geminiTts, sync3, veedLipsync,
   topaz,
 ];
 

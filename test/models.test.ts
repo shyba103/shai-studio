@@ -195,3 +195,20 @@ test("MAGI-2 via EvoLink: $0.08 per second and one model id per mode", () => {
   assert.equal((m.build("x", frames, refs({ image: [asset("image"), asset("image")] })) as any).body.model, "magi-2-image-to-video");
   assert.throws(() => m.validate!(p, refs({ video: [asset("video", { duration: 20 }), asset("video", { duration: 15 })] })), /at most 30 s/);
 });
+
+test("Voice models are priced by the text and lip sync by clip length", () => {
+  const eleven = getModel("elevenlabs-v3");
+  close(eleven.estimate(normalizeParams(eleven, {}), refs(), "x".repeat(500)).usd, 0.05);
+  const call = eleven.build("שלום", normalizeParams(eleven, { language: "he" }), refs()) as any;
+  assert.equal(call.endpoint, "fal-ai/elevenlabs/tts/eleven-v3");
+  assert.equal(call.input.text, "שלום");
+  assert.equal(call.input.language_code, "he");
+  const gemini = getModel("gemini-tts");
+  assert.equal((gemini.build("hi", normalizeParams(gemini, { quality: "pro" }), refs()) as any).input.model, "gemini-2.5-pro-tts");
+  const sync = getModel("sync-3");
+  assert.throws(() => sync.validate!(normalizeParams(sync, {}), refs({ video: [asset("video")] })), /1 video and 1 audio/);
+  const pair = refs({ video: [asset("video", { duration: 30 })], audio: [asset("audio", { duration: 12 })] });
+  close(sync.estimate(normalizeParams(sync, {}), pair).usd, 4);
+  close(getModel("veed-lipsync").estimate({}, pair).usd, 0.2);
+  assert.deepEqual((sync.build("", normalizeParams(sync, {}), pair) as any).input, { video_url: "https://cdn.test/video", audio_url: "https://cdn.test/audio", sync_mode: "cut_off" });
+});

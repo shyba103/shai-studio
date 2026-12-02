@@ -223,7 +223,7 @@ function mockPoll(requestId: string, meta: any): PollResult {
   const started = mockStarted.get(requestId) ?? 0;
   if (Date.now() - started < 3000) return { state: "pending" };
   const endpoint: string = meta.call?.endpoint ?? "modelark";
-  const kind = /video|seedance|kling|topaz|modelark/.test(endpoint) ? "video" : "image";
+  const kind = /tts/.test(endpoint) ? "audio" : /video|seedance|kling|topaz|modelark|lipsync/.test(endpoint) ? "video" : "image";
   return { state: "done", outputs: [{ url: `mock:${kind}`, kind }], result: { mock: true, usage: { total_tokens: 100000 } } };
 }
 

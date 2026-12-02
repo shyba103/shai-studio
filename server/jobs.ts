@@ -58,7 +58,7 @@ export function planJobs(original: JobRequest) {
   checkRefs(model, refs);
   model.validate?.(params, refs);
   const prompts = (req.prompts ?? []).map((p) => p.trim()).filter(Boolean);
-  if (!prompts.length && model.id !== "topaz-upscale") throw new Error("Write a prompt first");
+  if (!prompts.length && !model.noPrompt) throw new Error(model.kind === "audio" ? "Type the text to speak first" : "Write a prompt first");
   const count = Math.min(Math.max(Math.round(req.count ?? 1), 1), 20);
   const hasSeed = model.params.some((s) => s.key === "seed");
 
@@ -71,7 +71,8 @@ export function planJobs(original: JobRequest) {
     }
   }
   if (req.draftTaskId) for (const j of jobs) j.params.draft_task_id = req.draftTaskId;
-  const estimate = model.estimate(params, refs);
+  const longest = prompts.reduce((a, b) => (b.length > a.length ? b : a), "");
+  const estimate = model.estimate(params, refs, longest);
   return { model, params, refIds, refs, jobs, estimate, total: estimate.usd * jobs.length };
 }
 

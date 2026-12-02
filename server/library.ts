@@ -37,7 +37,7 @@ export async function saveOutputs(job: JobRow, outputs: Output[], result: unknow
     const res = await fetch(out.url);
     if (!res.ok || !res.body) throw new Error(`Download failed (HTTP ${res.status})`);
     const mime = res.headers.get("content-type")?.split(";")[0] ?? "";
-    const ext = extFor(mime) || path.extname(new URL(out.url).pathname) || (out.kind === "video" ? ".mp4" : ".png");
+    const ext = extFor(mime) || path.extname(new URL(out.url).pathname) || (out.kind === "video" ? ".mp4" : out.kind === "audio" ? ".mp3" : ".png");
     const file = path.join(dir, `${base}${suffix}${ext}`);
     const tmp = `${file}.part`;
     await pipeline(Readable.fromWeb(res.body as any), fs.createWriteStream(tmp));

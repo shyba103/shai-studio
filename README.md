@@ -58,6 +58,10 @@ To restore: put the three items back into `~/Studio/` while the app is stopped.
 | BytePlus ModelArk | Seedance 2.5 (direct, cheapest, native 1080p) | `ARK_API_KEY` |
 | fal.ai | GPT Image 2.5, Nano Banana 2.1 / 2, MiniMax H3, Kling v3, Topaz upscale, Seedance fallback, and hosting reference files | `FAL_KEY` |
 
+**Voice & lip sync** (all through `FAL_KEY`): *ElevenLabs v3* and *Google Gemini TTS* turn the text in the prompt box into
+speech (Hebrew works); *sync-3* and *VEED Lipsync* take one video and one audio clip and return the video speaking it.
+Typical flow: make the voice → open it → **Use as reference** → pick a lip sync model → add the video → Generate.
+
 Seedance **Draft** mode (ModelArk and EvoLink): render a 480p preview, then *Final 1080p (same take)* from the job's detail view (ModelArk within 7 days, EvoLink within 24 hours; billed as 480p + 1080p).
 
 Prices live in `server/models.ts` (`PRICES_VERIFIED`). ModelArk jobs also record the exact cost from returned token usage.

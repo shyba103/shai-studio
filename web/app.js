@@ -84,6 +84,12 @@ function selectModel(id, keep) {
   $("#model").value = state.model.id;
   try { localStorage.setItem("studio.model", state.model.id); } catch {}
   $("#modelNote").textContent = state.model.note || "";
+  // Voice models speak the text as typed and lip sync ignores it, so the English prompt assistant is hidden for both.
+  const speaks = state.model.kind === "audio";
+  $("#assistBtn").hidden = speaks || !!state.model.noPrompt;
+  $("#prompt").placeholder = speaks ? "Type the exact words to speak — any language"
+    : state.model.noPrompt ? "Not used by this model — add the files below"
+    : "Describe the shot (Hebrew is fine)… type @ to pick a reference";
   const r = state.model.refs;
   $("#refLimits").textContent = ["image", "video", "audio"].filter((k) => r[k]).map((k) => `${k} ≤${r[k]}`).join(" · ") || "none";
   keep ??= rememberedSettings(state.model.id); // explicit settings (Reuse) win over remembered ones
@@ -409,7 +415,7 @@ function mediaTag(o, attrs = "") {
   if (!o) return "";
   // #t=0.5 makes the browser show a real frame instead of the (often black) first frame.
   return o.kind === "video" ? videoThumb(o.url, attrs)
-    : o.kind === "audio" ? `<audio src="${o.url}" controls></audio>`
+    : o.kind === "audio" ? `<div class="audio-thumb" title="Audio">♪</div>`
     : `<img src="${o.url}" loading="lazy">`;
 }
 
@@ -503,7 +509,7 @@ async function openDetail(id) {
   dlg.innerHTML = `
     <button class="close-x" data-act="close" title="Close (Esc)" aria-label="Close">×</button>
     <div class="detail">
-      <div class="viewer">${j.outputs.map((o) => o.kind === "video" ? `<video src="${o.url}" controls autoplay playsinline></video>` : mediaTag(o)).join("") || `<div class="empty">${esc(j.status)}</div>`}</div>
+      <div class="viewer">${j.outputs.map((o) => o.kind === "video" ? `<video src="${o.url}" controls autoplay playsinline></video>` : o.kind === "audio" ? `<audio src="${o.url}" controls autoplay style="width:min(420px,90%)"></audio>` : mediaTag(o)).join("") || `<div class="empty">${esc(j.status)}</div>`}</div>
       <div class="side">
         <div><span class="status ${j.status}">${j.status}</span> · <b>${esc(j.model)}</b></div>
         <div class="meta">${j.cost_actual != null ? `Cost ${usd(j.cost_actual)} (actual)` : `Cost ~${usd(j.cost_estimate)} (estimate)`} · ${new Date(j.created_at).toLocaleString()}</div>
@@ -629,6 +635,7 @@ function pickMention(i) {
 }
 
 $("#prompt").addEventListener("input", updateMention);
+$("#prompt").addEventListener("input", () => state.model?.kind === "audio" && refreshEstimate()); // speech is priced by text length
 $("#prompt").addEventListener("click", updateMention);
 $("#prompt").addEventListener("blur", () => setTimeout(closeMention, 150));
 $("#prompt").addEventListener("keydown", (e) => {

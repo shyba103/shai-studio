@@ -57,7 +57,8 @@ export async function assistPrompt(req: { model: string; params?: Params; refs?:
   const brief = String(req.text ?? "").trim();
   if (!brief) throw new Error("Write what you want first (Hebrew is fine)");
   const model = getModel(req.model);
-  if (model.id === "topaz-upscale") throw new Error("The upscaler doesn't use a prompt");
+  if (model.noPrompt) throw new Error("This model doesn't use a prompt");
+  if (model.kind === "audio") throw new Error("Voice models speak your text exactly as written — type it in the language you want to hear");
   const params = normalizeParams(model, req.params);
   const refs = loadRefs(req.refs ?? []);
   assertWithinCap(ASSIST_MAX_USD);
