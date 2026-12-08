@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -139,6 +140,57 @@ function falOutputs(result: any): Output[] {
   if (result?.image?.url) out.push({ url: result.image.url, kind: "image" });
   if (result?.audio?.url) out.push({ url: result.audio.url, kind: "audio" });
   return out;
+}
+
+// ---------------- Google Gemini API (Nano Banana 3), direct ----------------
+// generateContent answers in one call, so the result is kept in memory until the worker's first poll.
+
+const geminiResults = new Map<string, PollResult>();
+
+async function geminiRun(call: Extract<ProviderCall, { provider: "gemini" }>): Promise<Submitted> {
+  const key = requireKey("GEMINI_API_KEY");
+  const parts: Record<string, unknown>[] = [{ text: call.prompt }];
+  for (const img of call.images) parts.push({ inline_data: { mime_type: img.mime, data: uploadBytes(img.asset).toString("base64") } });
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${call.model}:generateContent`, {
+    method: "POST",
+    headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
+    body: JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: call.generationConfig }),
+  });
+  const data = await readJson(res);
+  if (!res.ok) {
+    const msg = `HTTP ${res.status}: ${data?.error?.message ?? data?.raw ?? ""}`;
+    const hint = /billing|free tier|quota|RESOURCE_EXHAUSTED|limit: 0/i.test(msg)
+      ? " — Nano Banana 3 has no free tier. Turn on billing for this key's project in Google AI Studio (not charged)."
+      : /API key not valid|API_KEY_INVALID|PERMISSION_DENIED/i.test(msg)
+        ? " — the Gemini API key was refused. Check it under Keys."
+        : "";
+    throw new ProviderError(`Google rejected the request: ${msg}${hint}`);
+  }
+  const outputs: Output[] = [];
+  for (const cand of data?.candidates ?? []) {
+    for (const part of cand?.content?.parts ?? []) {
+      const inline = part.inlineData ?? part.inline_data;
+      if (inline?.data) outputs.push({ url: `data:${inline.mimeType ?? inline.mime_type ?? "image/png"};base64,${inline.data}`, kind: "image" });
+    }
+  }
+  // Keep the bookkeeping, not the image bytes, in the job's record.
+  const result = { modelVersion: data?.modelVersion, usageMetadata: data?.usageMetadata, finishReason: data?.candidates?.[0]?.finishReason, promptFeedback: data?.promptFeedback };
+  const requestId = `gemini-${crypto.randomUUID()}`;
+  if (outputs.length) {
+    geminiResults.set(requestId, { state: "done", outputs, result });
+  } else {
+    const why = data?.promptFeedback?.blockReason ?? data?.candidates?.[0]?.finishReason ?? "no image returned";
+    const text = (data?.candidates?.[0]?.content?.parts ?? []).map((x: any) => x.text).filter(Boolean).join(" ").slice(0, 300);
+    geminiResults.set(requestId, { state: "failed", error: `Google returned no image (${why})${text ? `: ${text}` : ""}. Rephrase the prompt or change the reference.`, result });
+  }
+  return { requestId, meta: { model: call.model } };
+}
+
+function geminiPoll(requestId: string): PollResult {
+  const r = geminiResults.get(requestId);
+  if (!r) return { state: "failed", error: "The result was lost when Shai Studio restarted during this job. Click Reuse to make it again." };
+  geminiResults.delete(requestId);
+  return r;
 }
 
 // ---------------- Alibaba Model Studio (DashScope) — HappyWan, direct from Alibaba ----------------
@@ -287,7 +339,7 @@ function mockSubmit(call: ProviderCall): Submitted {
 function mockPoll(requestId: string, meta: any): PollResult {
   const started = mockStarted.get(requestId) ?? 0;
   if (Date.now() - started < 3000) return { state: "pending" };
-  const endpoint: string = meta.call?.endpoint ?? "modelark";
+  const endpoint: string = meta.call?.endpoint ?? (meta.call?.provider === "gemini" ? "image" : "modelark");
   const kind = /tts/.test(endpoint) ? "audio" : /video|seedance|kling|topaz|modelark|lipsync/.test(endpoint) ? "video" : "image";
   return { state: "done", outputs: [{ url: `mock:${kind}`, kind }], result: { mock: true, usage: { total_tokens: 100000 } } };
 }
@@ -303,6 +355,7 @@ export async function submit(call: ProviderCall): Promise<Submitted> {
   if (config.mock) return mockSubmit(call);
   if (call.provider === "fal") return falSubmit(call.endpoint, call.input);
   if (call.provider === "dashscope") return dashSubmit(call.body);
+  if (call.provider === "gemini") return geminiRun(call);
   return call.provider === "evolink" ? evolinkSubmit(call.body) : arkSubmit(call.body);
 }
 
@@ -310,6 +363,7 @@ export async function poll(provider: string, requestId: string, meta: Record<str
   if (config.mock || meta.mock) return mockPoll(requestId, meta);
   if (provider === "fal") return falPoll(meta);
   if (provider === "dashscope") return dashPoll(requestId);
+  if (provider === "gemini") return geminiPoll(requestId);
   return provider === "evolink" ? evolinkPoll(requestId) : arkPoll(requestId);
 }
 
@@ -389,5 +443,6 @@ export function keyStatus() {
     evolink: Boolean(secret("EVOLINK_API_KEY")),
     dashscope: Boolean(secret("DASHSCOPE_API_KEY")),
     dashscope_url: Boolean(secret("DASHSCOPE_BASE_URL")),
+    gemini: Boolean(secret("GEMINI_API_KEY")),
   };
 }

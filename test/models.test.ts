@@ -263,3 +263,17 @@ test("HappyWan builds Alibaba requests per mode and prices input + output second
   const est = m.estimate(normalizeParams(m, { image_role: "edit", resolution: "720P" }), refs({ video: [asset("video", { duration: 8 })] }));
   assert.ok(est.usd > 0 && est.lines[0].includes("8s out"));
 });
+
+test("Nano Banana 3 goes straight to Google with the right image settings and price", () => {
+  const m = getModel("nano-banana-3");
+  const p = normalizeParams(m, { resolution: "4K", aspect_ratio: "9:16" });
+  close(m.estimate(p, refs()).usd, 0.113);
+  const call = m.build("a hat", p, refs({ image: [asset("image")] })) as any;
+  assert.equal(call.provider, "gemini");
+  assert.equal(call.model, "gemini-nano-banana-3");
+  assert.deepEqual(call.generationConfig.imageConfig, { imageSize: "4K", aspectRatio: "9:16" });
+  assert.equal(call.images.length, 1);
+  assert.equal((m.build("x", normalizeParams(m, {}), refs()) as any).generationConfig.imageConfig.aspectRatio, undefined);
+  assert.throws(() => m.validate!(p, refs({ image: [asset("image", { bytes: 20 * 1024 * 1024 })] })), /18 MB/);
+  close(m.actualCost!({ usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 1680, candidatesTokensDetails: [{ modality: "IMAGE", tokenCount: 1680 }] } }, p, refs())!, 0.0519);
+});

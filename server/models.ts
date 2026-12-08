@@ -26,7 +26,8 @@ export type ProviderCall =
   | { provider: "fal"; endpoint: string; input: Record<string, unknown> }
   | { provider: "modelark"; body: Record<string, unknown> }
   | { provider: "evolink"; body: Record<string, unknown> }
-  | { provider: "dashscope"; body: Record<string, unknown> };
+  | { provider: "dashscope"; body: Record<string, unknown> }
+  | { provider: "gemini"; model: string; prompt: string; images: { path: string; mime: string; asset: AssetRow }[]; generationConfig: Record<string, unknown> };
 
 export type ModelDef = {
   id: string;
@@ -36,7 +37,7 @@ export type ModelDef = {
   kind: "image" | "video" | "audio";
   /** The model works from its references alone; the prompt box is ignored. */
   noPrompt?: boolean;
-  provider: "fal" | "modelark" | "evolink" | "dashscope";
+  provider: "fal" | "modelark" | "evolink" | "dashscope" | "gemini";
   refs: { image?: number; video?: number; audio?: number };
   params: ParamSpec[];
   note?: string;
@@ -565,6 +566,66 @@ function gptImage(variant: "sunburst" | "flare"): ModelDef {
     },
   };
 }
+
+// ---------- Nano Banana 3, direct from Google (Gemini API) ----------
+// gemini-nano-banana-3, released 2026-12-08. Paid tier only. Output images $30 / M tokens, which Google lists as
+// $0.0336 (1K), $0.0504 (2K), $0.113 (4K); input $1.50 / M tokens; text and thinking $7.50 / M.
+const NANO3_PRICE: Record<string, number> = { "1K": 0.0336, "2K": 0.0504, "4K": 0.113 };
+const NANO3_REF_USD = 0.002; // ~1,100 input tokens per reference image, rounded up
+const NANO3_MAX_REQUEST_BYTES = 18 * 1024 * 1024; // images go inline; Google caps a request at 20 MB
+
+const nanoBanana3: ModelDef = {
+  id: "nano-banana-3",
+  label: "Nano Banana 3 · Google direct (new)",
+  group: "Image",
+  kind: "image",
+  provider: "gemini",
+  refs: { image: 14 },
+  params: [
+    { key: "resolution", label: "Resolution", type: "select", options: Object.keys(NANO3_PRICE), default: "2K", help: "long side ≈ 1024 / 2048 / 4096 px" },
+    {
+      key: "aspect_ratio",
+      label: "Aspect",
+      type: "select",
+      options: ["auto", "9:16", "16:9", "1:1", "4:5", "3:4", "2:3", "3:2", "4:3", "5:4", "21:9"],
+      default: "auto",
+      help: "auto = follow the reference image (square without one)",
+    },
+  ],
+  note: "Google's newest image model (Dec 2026), called directly on the Gemini API: more precise edits of one object, better consistency and text, same price as 2.1. One image per job — use Variations for more. Needs a Gemini API key (paid tier) under Keys.",
+  validate(_p, refs) {
+    const bytes = refs.image.reduce((s, a) => s + a.bytes, 0);
+    if (bytes > NANO3_MAX_REQUEST_BYTES) throw new Error(`The reference images add up to ${(bytes / 1048576).toFixed(0)} MB — Google accepts about 18 MB per request. Remove some or use smaller files.`);
+  },
+  estimate(p, refs) {
+    const each = NANO3_PRICE[p.resolution];
+    const refsUsd = refs.image.length * NANO3_REF_USD;
+    return {
+      usd: each + refsUsd,
+      approx: true,
+      lines: [`1 × $${each.toFixed(4)} (${p.resolution})${refs.image.length ? ` + ${refs.image.length} reference(s) ≈ $${refsUsd.toFixed(3)}` : ""}`],
+      warnings: [],
+    };
+  },
+  build(prompt, p, refs) {
+    const imageConfig: Record<string, unknown> = { imageSize: p.resolution };
+    if (p.aspect_ratio !== "auto") imageConfig.aspectRatio = p.aspect_ratio;
+    return {
+      provider: "gemini",
+      model: "gemini-nano-banana-3",
+      prompt,
+      images: refs.image.map((a) => ({ path: a.path, mime: a.mime, asset: a })),
+      generationConfig: { responseModalities: ["IMAGE"], imageConfig },
+    };
+  },
+  actualCost(result) {
+    const u = result?.usageMetadata;
+    if (!u) return undefined;
+    const imageOut = (u.candidatesTokensDetails ?? []).filter((d: any) => d.modality === "IMAGE").reduce((s: number, d: any) => s + (d.tokenCount ?? 0), 0);
+    const otherOut = Math.max(0, (u.candidatesTokenCount ?? 0) - imageOut) + (u.thoughtsTokenCount ?? 0);
+    return ((u.promptTokenCount ?? 0) * 1.5 + imageOut * 30 + otherOut * 7.5) / 1e6;
+  },
+};
 
 // ---------- Nano Banana 2 (fal) ----------
 
@@ -1189,7 +1250,7 @@ function topazFactor(target: string, shortSide: number) {
 export const MODELS: ModelDef[] = [
   seedance20Evolink, seedanceEvolink, magi2, minimax, klingV3,
   seedance20, seedanceModelArk, seedanceFal,
-  gptImage("sunburst"), gptImage("flare"), nanoBanana21, nanoBanana,
+  gptImage("sunburst"), gptImage("flare"), nanoBanana3, nanoBanana21, nanoBanana,
   happywan, grok, grokExtend,
   elevenV3, elevenVoiceChanger, geminiTts, sync3, veedLipsync,
   topaz,
