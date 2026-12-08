@@ -1,3 +1,4 @@
+import { dashscopeBase } from "./config.ts";
 import type { AssetRow } from "./db.ts";
 
 // Prices verified 2026-09-29 against provider pricing pages. Estimates are shown before every run;
@@ -24,7 +25,8 @@ export type Estimate = { usd: number; approx: boolean; lines: string[]; warnings
 export type ProviderCall =
   | { provider: "fal"; endpoint: string; input: Record<string, unknown> }
   | { provider: "modelark"; body: Record<string, unknown> }
-  | { provider: "evolink"; body: Record<string, unknown> };
+  | { provider: "evolink"; body: Record<string, unknown> }
+  | { provider: "dashscope"; body: Record<string, unknown> };
 
 export type ModelDef = {
   id: string;
@@ -34,7 +36,7 @@ export type ModelDef = {
   kind: "image" | "video" | "audio";
   /** The model works from its references alone; the prompt box is ignored. */
   noPrompt?: boolean;
-  provider: "fal" | "modelark" | "evolink";
+  provider: "fal" | "modelark" | "evolink" | "dashscope";
   refs: { image?: number; video?: number; audio?: number };
   params: ParamSpec[];
   note?: string;
@@ -921,8 +923,112 @@ const grokExtend: ModelDef = {
   },
 };
 
+// ---------- HappyWan (Alibaba), direct from Alibaba Cloud Model Studio ----------
+// List prices checked 2026-12-08. Input video and output video are both billed per second at the rate of the
+// output resolution. The Singapore ("International") workspace costs more than the Global ones (US, Frankfurt,
+// Tokyo, Hong Kong). Failed tasks are not charged.
+const HAPPYWAN_RATE = {
+  global: { "480P": 0.041256, "720P": 0.082513, "1080P": 0.165025 },
+  singapore: { "480P": 0.05, "720P": 0.1, "1080P": 0.2 },
+} as const;
+const happywanRate = (resolution: string) =>
+  HAPPYWAN_RATE[/ap-southeast-1|dashscope-intl/.test(dashscopeBase()) ? "singapore" : "global"][resolution as "480P" | "720P" | "1080P"];
+
+const happywan: ModelDef = {
+  id: "happywan",
+  label: "HappyWan · Alibaba direct (up to 45 s)",
+  group: "Video — people OK",
+  kind: "video",
+  provider: "dashscope",
+  refs: { image: 50, video: 10, audio: 10 },
+  params: [
+    { key: "resolution", label: "Resolution", type: "select", options: ["480P", "720P", "1080P"], default: "720P" },
+    { key: "ratio", label: "Aspect", type: "select", options: ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9", "adaptive"], default: "9:16", help: "frame, extend and edit modes always follow the input" },
+    { key: "duration", label: "Seconds", type: "number", min: 2, max: 45, default: 5, help: "ignored in edit mode (keeps the video's length)" },
+    { key: "generate_audio", label: "Audio", type: "boolean", default: true },
+    {
+      key: "image_role",
+      label: "Mode",
+      type: "select",
+      options: ["reference", "first_frame", "first_last", "last_frame", "extend", "edit"],
+      default: "reference",
+      help: "reference = images/videos/audio as Image 1, Video 1, Audio 1…; frames = animate from images; extend / edit = 1 video",
+    },
+    { key: "seed", label: "Seed", type: "number", default: null, help: "empty = random" },
+  ],
+  note: "Alibaba's newest video model, straight from Alibaba Cloud (no middleman): up to 45 s with sound in one take. Needs an Alibaba Model Studio key and workspace URL under Keys.",
+  validate(p, refs) {
+    const mode = p.image_role;
+    const media = refs.video.length + refs.audio.length;
+    if (mode === "first_frame" && refs.image.length !== 1) throw new Error("first_frame needs exactly 1 image");
+    if (mode === "last_frame" && refs.image.length !== 1) throw new Error("last_frame needs exactly 1 image");
+    if (mode === "first_last" && refs.image.length !== 2) throw new Error("first_last needs exactly 2 images (first, last)");
+    if (["first_frame", "last_frame", "first_last"].includes(mode) && media) throw new Error("Frame modes take images only — use reference mode for video or audio");
+    if ((mode === "extend" || mode === "edit") && refs.video.length !== 1) throw new Error(`${mode} needs exactly 1 video`);
+    const total = refs.video.reduce((s, v) => s + (v.duration ?? 0), 0);
+    if (total > 45) throw new Error(`HappyWan accepts at most 45 s of reference video in total (you have ${total.toFixed(0)} s)`);
+  },
+  estimate(p, refs) {
+    const rate = happywanRate(p.resolution);
+    const warnings: string[] = [];
+    let input = 0;
+    for (const v of refs.video) {
+      if (v.duration == null) warnings.push(`Unknown length for ${v.name}; assuming 15 s`);
+      input += v.duration ?? 15;
+    }
+    const output = p.image_role === "edit" ? input : p.duration;
+    return {
+      usd: rate * (output + input),
+      approx: true,
+      lines: [`${output}s out${input ? ` + ${input.toFixed(1)}s video in` : ""} × $${rate.toFixed(3)}/s (${p.resolution})`],
+      warnings,
+    };
+  },
+  build(prompt, p, refs) {
+    const mode = p.image_role;
+    const parameters: Record<string, unknown> = { resolution: p.resolution, ratio: p.ratio, duration: p.duration, audio: p.generate_audio, watermark: false };
+    if (p.seed != null) parameters.seed = p.seed;
+    // The studio labels references "@Image 1"; HappyWan reads "Image 1", "Video 1", "Audio 1".
+    const text = prompt.replace(/@(Image|Video|Audio)\s*(\d+)/gi, (_m, k, n) => `${k[0].toUpperCase()}${k.slice(1).toLowerCase()} ${n}`);
+    const media: { type: string; url: string }[] = [];
+    let task = "auto";
+    if (mode === "first_frame" || mode === "first_last") {
+      media.push({ type: "first_frame", url: url(refs.image[0]) });
+      if (refs.image[1]) media.push({ type: "last_frame", url: url(refs.image[1]) });
+      parameters.ratio = "adaptive";
+    } else if (mode === "last_frame") {
+      media.push({ type: "last_frame", url: url(refs.image[0]) });
+      parameters.ratio = "adaptive";
+    } else {
+      for (const a of refs.image) media.push({ type: "reference_image", url: url(a) });
+      for (const a of refs.video) media.push({ type: "reference_video", url: url(a) });
+      for (const a of refs.audio) media.push({ type: "reference_audio", url: url(a) });
+      if (mode === "extend" || mode === "edit") {
+        task = mode;
+        parameters.ratio = "adaptive";
+        if (mode === "edit") parameters.duration = -1;
+      } else if (media.length) {
+        task = "reference";
+      }
+    }
+    parameters.reference_task_type = task;
+    const input: Record<string, unknown> = { prompt: text };
+    if (media.length) input.media = media;
+    return { provider: "dashscope", body: { model: "happywan", input, parameters } };
+  },
+  actualCost(result, p) {
+    const u = result?.usage;
+    if (!u) return undefined;
+    const out = Number(u.output_video_duration ?? u.duration ?? 0);
+    const inp = Number(u.input_video_duration ?? 0);
+    return out ? happywanRate(p.resolution) * (out + inp) : undefined;
+  },
+};
+
 // ---------- Voice (text to speech) ----------
 // The prompt box holds the exact text to speak, in any language. Prices from the fal model pages, 2026-12-02.
+
+const ELEVEN_VOICES = ["Rachel", "Aria", "Roger", "Sarah", "Laura", "Charlie", "George", "Callum", "River", "Liam", "Charlotte", "Alice", "Matilda", "Will", "Jessica", "Eric", "Chris", "Brian", "Daniel", "Lily", "Bill"];
 
 const elevenV3: ModelDef = {
   id: "elevenlabs-v3",
@@ -936,7 +1042,7 @@ const elevenV3: ModelDef = {
       key: "voice",
       label: "Voice",
       type: "select",
-      options: ["Rachel", "Aria", "Roger", "Sarah", "Laura", "Charlie", "George", "Callum", "River", "Liam", "Charlotte", "Alice", "Matilda", "Will", "Jessica", "Eric", "Chris", "Brian", "Daniel", "Lily", "Bill"],
+      options: ELEVEN_VOICES,
       default: "George",
     },
     { key: "language", label: "Language", type: "select", options: ["auto", "he", "en", "es", "fr", "de", "nl", "ar", "ru"], default: "auto", help: "auto = detected from the text" },
@@ -950,6 +1056,49 @@ const elevenV3: ModelDef = {
     const input: Record<string, unknown> = { text: prompt, voice: p.voice, stability: p.stability };
     if (p.language !== "auto") input.language_code = p.language;
     return { provider: "fal", endpoint: "fal-ai/elevenlabs/tts/eleven-v3", input };
+  },
+};
+
+// ---------- Voice to voice: same words, timing and emotion, spoken in another voice ----------
+const elevenVoiceChanger: ModelDef = {
+  id: "elevenlabs-voice-changer",
+  label: "ElevenLabs · voice to voice",
+  group: "Voice & lip sync",
+  kind: "audio",
+  provider: "fal",
+  refs: { audio: 1 },
+  noPrompt: true,
+  params: [
+    { key: "voice", label: "Voice", type: "select", options: ELEVEN_VOICES, default: "George" },
+    { key: "stability", label: "Stability", type: "number", min: 0, max: 1, default: 0.5, help: "lower = more expressive, higher = more even" },
+    { key: "similarity", label: "Similarity", type: "number", min: 0, max: 1, default: 0.75, help: "how closely to match the new voice" },
+    { key: "remove_noise", label: "Remove background noise", type: "select", options: ["no", "yes"], default: "no", help: "cleans the recording before changing the voice" },
+  ],
+  note: "Add one audio clip of someone speaking (up to 5 minutes, Hebrew is fine). The same words, timing and emotion come back in the chosen voice. Prompt is ignored.",
+  validate(_p, refs) {
+    if (refs.audio.length !== 1) throw new Error("Voice to voice needs exactly 1 audio clip");
+  },
+  estimate(_p, refs) {
+    const a = refs.audio[0];
+    if (!a) return { usd: 0, approx: true, lines: ["Add an audio clip to price the voice change"], warnings: [] };
+    const warnings: string[] = [];
+    const seconds = a.duration ?? (warnings.push("Unknown clip length; assuming 60 s"), 60);
+    if (seconds > 300) warnings.push("ElevenLabs accepts up to 5 minutes per clip");
+    return { usd: (seconds / 60) * 0.3, approx: a.duration == null, lines: [`${seconds.toFixed(1)}s × $0.30 per minute`], warnings };
+  },
+  build(_prompt, p, refs) {
+    return {
+      provider: "fal",
+      endpoint: "fal-ai/elevenlabs/voice-changer",
+      input: {
+        audio_url: url(refs.audio[0]),
+        voice: p.voice,
+        model_id: "eleven_multilingual_sts_v2",
+        stability: p.stability,
+        similarity_boost: p.similarity,
+        remove_background_noise: p.remove_noise === "yes",
+      },
+    };
   },
 };
 
@@ -1041,8 +1190,8 @@ export const MODELS: ModelDef[] = [
   seedance20Evolink, seedanceEvolink, magi2, minimax, klingV3,
   seedance20, seedanceModelArk, seedanceFal,
   gptImage("sunburst"), gptImage("flare"), nanoBanana21, nanoBanana,
-  grok, grokExtend,
-  elevenV3, geminiTts, sync3, veedLipsync,
+  happywan, grok, grokExtend,
+  elevenV3, elevenVoiceChanger, geminiTts, sync3, veedLipsync,
   topaz,
 ];
 

@@ -230,3 +230,36 @@ test("Grok Imagine routes by mode, renames @Image labels and prices per second",
   const ext = getModel("grok-extend");
   close(ext.estimate(normalizeParams(ext, {}), refs({ video: [asset("video", { duration: 6 })] })).usd, 0.48);
 });
+
+test("ElevenLabs voice to voice needs one audio clip and is priced per minute", () => {
+  const m = getModel("elevenlabs-voice-changer");
+  const p = normalizeParams(m, { voice: "Rachel", remove_noise: "yes" });
+  assert.throws(() => m.validate!(p, refs()), /exactly 1 audio clip/);
+  const clip = refs({ audio: [asset("audio", { duration: 120 })] });
+  close(m.estimate(p, clip).usd, 0.6);
+  const call = m.build("", p, clip) as any;
+  assert.equal(call.endpoint, "fal-ai/elevenlabs/voice-changer");
+  assert.equal(call.input.audio_url, "https://cdn.test/audio");
+  assert.equal(call.input.voice, "Rachel");
+  assert.equal(call.input.remove_background_noise, true);
+});
+
+test("HappyWan builds Alibaba requests per mode and prices input + output seconds", () => {
+  const m = getModel("happywan");
+  const p = normalizeParams(m, { duration: 10, resolution: "1080P" });
+  const t2v = m.build("a cat", p, refs()) as any;
+  assert.equal(t2v.provider, "dashscope");
+  assert.equal(t2v.body.model, "happywan");
+  assert.equal(t2v.body.parameters.reference_task_type, "auto");
+  assert.equal(t2v.body.input.media, undefined);
+  const ref = m.build("@Image 1 sings @Audio1", p, refs({ image: [asset("image")], audio: [asset("audio")] })) as any;
+  assert.equal(ref.body.input.prompt, "Image 1 sings Audio 1");
+  assert.deepEqual(ref.body.input.media.map((x: any) => x.type), ["reference_image", "reference_audio"]);
+  assert.equal(ref.body.parameters.reference_task_type, "reference");
+  const edit = m.build("make it night", normalizeParams(m, { image_role: "edit" }), refs({ video: [asset("video", { duration: 8 })] })) as any;
+  assert.equal(edit.body.parameters.duration, -1);
+  assert.equal(edit.body.parameters.ratio, "adaptive");
+  assert.throws(() => m.validate!(normalizeParams(m, { image_role: "first_last" }), refs({ image: [asset("image")] })), /exactly 2 images/);
+  const est = m.estimate(normalizeParams(m, { image_role: "edit", resolution: "720P" }), refs({ video: [asset("video", { duration: 8 })] }));
+  assert.ok(est.usd > 0 && est.lines[0].includes("8s out"));
+});

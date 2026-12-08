@@ -58,6 +58,8 @@ To restore: put the three items back into `~/Studio/` while the app is stopped.
 | BytePlus ModelArk | Seedance 2.5 (direct, cheapest, native 1080p) | `ARK_API_KEY` |
 | fal.ai | GPT Image 2.5, Nano Banana 2.1 / 2, MiniMax H3, Kling v3, Topaz upscale, Seedance fallback, and hosting reference files | `FAL_KEY` |
 
+**HappyWan** (Alibaba, called directly on Alibaba Cloud Model Studio with `DASHSCOPE_API_KEY` + `DASHSCOPE_BASE_URL`): up to 45 s with sound; text, first/last frame, up to 50 images + 10 videos + 10 audio as references, extend and edit. Billed per second of output (plus input video). A Global-region workspace (US, Frankfurt, Tokyo, Hong Kong) is cheaper than Singapore.
+
 **Grok Imagine 1.5** (xAI, through `FAL_KEY`): text, first/last frame or up to 7 reference images, 1–15 s with sound; *Grok Extend* continues a clip. xAI bills requests it refuses.
 
 **Voice & lip sync** (all through `FAL_KEY`): *ElevenLabs v3* and *Google Gemini TTS* turn the text in the prompt box into

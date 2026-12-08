@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
-import { config, secret, type SecretName } from "./config.ts";
+import os from "node:os";
+import { execFileSync } from "node:child_process";
+import { config, dashscopeBase, secret, type SecretName } from "./config.ts";
 import type { AssetRow } from "./db.ts";
 import type { ProviderCall } from "./models.ts";
 
@@ -42,6 +44,27 @@ const FAL_REST = "https://rest.fal.ai";
 const falHeaders = () => ({ Authorization: `Key ${requireKey("FAL_KEY")}`, "Content-Type": "application/json" });
 
 /** Uploads a local file to fal storage and returns a public URL any provider can fetch. */
+// Seedance (ModelArk, EvoLink, fal) rejects reference images under 300 px a side, and EvoLink reports it as
+// "input media URL could not be fetched". Small images (logos, icons) are enlarged on upload so the
+// shortest side is 512 px; the original file in the library is left untouched. macOS only (uses sips).
+const MIN_SIDE = 300, TARGET_SIDE = 512;
+export function uploadBytes(asset: AssetRow): Buffer {
+  const w = asset.width ?? 0, h = asset.height ?? 0;
+  if (asset.kind !== "image" || !w || !h || Math.min(w, h) >= MIN_SIDE || process.platform !== "darwin") {
+    return fs.readFileSync(asset.path);
+  }
+  const k = TARGET_SIDE / Math.min(w, h);
+  const out = path.join(os.tmpdir(), `studio-up-${asset.sha256.slice(0, 16)}${path.extname(asset.path).toLowerCase()}`);
+  try {
+    execFileSync("sips", ["-z", String(Math.round(h * k)), String(Math.round(w * k)), asset.path, "--out", out], { stdio: "ignore" });
+    const buf = fs.readFileSync(out);
+    fs.rmSync(out, { force: true });
+    return buf;
+  } catch {
+    return fs.readFileSync(asset.path);
+  }
+}
+
 export async function falUpload(asset: AssetRow): Promise<string> {
   if (asset.bytes > 90 * 1024 * 1024) throw new ProviderError(`${asset.name} is over 90 MB — trim it before using as a reference`);
   const init = await fetch(`${FAL_REST}/storage/upload/initiate?storage_type=fal-cdn-v3`, {
@@ -61,7 +84,7 @@ export async function falUpload(asset: AssetRow): Promise<string> {
   const put = await fetch(data.upload_url, {
     method: "PUT",
     headers: { "Content-Type": asset.mime },
-    body: fs.readFileSync(asset.path),
+    body: uploadBytes(asset),
   });
   if (!put.ok) throw new ProviderError(`fal upload failed: HTTP ${put.status}`);
   return data.file_url;
@@ -116,6 +139,48 @@ function falOutputs(result: any): Output[] {
   if (result?.image?.url) out.push({ url: result.image.url, kind: "image" });
   if (result?.audio?.url) out.push({ url: result.audio.url, kind: "audio" });
   return out;
+}
+
+// ---------------- Alibaba Model Studio (DashScope) — HappyWan, direct from Alibaba ----------------
+
+const dashHeaders = () => ({ Authorization: `Bearer ${requireKey("DASHSCOPE_API_KEY")}`, "Content-Type": "application/json" });
+
+async function dashSubmit(body: Record<string, unknown>): Promise<Submitted> {
+  const res = await fetch(`${dashscopeBase()}/api/v1/services/aigc/video-generation/video-synthesis`, {
+    method: "POST",
+    headers: { ...dashHeaders(), "X-DashScope-Async": "enable" },
+    body: JSON.stringify(body),
+  });
+  const data = await readJson(res);
+  const taskId = data?.output?.task_id;
+  if (!res.ok || !taskId) {
+    const msg = `HTTP ${res.status}: ${data?.code ?? ""} ${data?.message ?? data?.raw ?? ""}`.trim();
+    const hint = /Arrearage|overdue|balance/i.test(msg)
+      ? " — your Alibaba Cloud account has no balance or an unpaid bill (not charged). Top up in the Alibaba Cloud console."
+      : /InvalidApiKey|Unauthorized|401/i.test(msg)
+        ? " — the Alibaba API key was refused. Check it under Keys, and that the workspace URL is from the same region as the key."
+        : /Model\.AccessDenied|not.*activat|AccessDenied/i.test(msg)
+          ? " — HappyWan is not enabled for this workspace yet. Open Model Studio → Models → HappyWan and activate it."
+          : "";
+    throw new ProviderError(`Alibaba rejected the request: ${msg}${hint}`);
+  }
+  return { requestId: taskId, meta: { model: body.model } };
+}
+
+async function dashPoll(requestId: string): Promise<PollResult> {
+  const res = await fetch(`${dashscopeBase()}/api/v1/tasks/${encodeURIComponent(requestId)}`, { headers: dashHeaders() });
+  const data = await readJson(res);
+  if (!res.ok) return { state: "failed", error: `Alibaba status: HTTP ${res.status} ${data?.message ?? ""}` };
+  const status = data?.output?.task_status;
+  if (status === "SUCCEEDED") {
+    const url = data.output.video_url;
+    if (!url) return { state: "failed", error: "Alibaba finished without a video URL", result: data };
+    return { state: "done", outputs: [{ url, kind: "video" }], result: data };
+  }
+  if (status === "FAILED" || status === "CANCELED" || status === "UNKNOWN") {
+    return { state: "failed", error: `Alibaba: ${data.output.code ?? status} ${data.output.message ?? ""} (failed tasks are not charged)`.trim(), result: data };
+  }
+  return { state: "pending" };
 }
 
 // ---------------- BytePlus ModelArk ----------------
@@ -237,12 +302,14 @@ export async function uploadAsset(asset: AssetRow) {
 export async function submit(call: ProviderCall): Promise<Submitted> {
   if (config.mock) return mockSubmit(call);
   if (call.provider === "fal") return falSubmit(call.endpoint, call.input);
+  if (call.provider === "dashscope") return dashSubmit(call.body);
   return call.provider === "evolink" ? evolinkSubmit(call.body) : arkSubmit(call.body);
 }
 
 export async function poll(provider: string, requestId: string, meta: Record<string, unknown>): Promise<PollResult> {
   if (config.mock || meta.mock) return mockPoll(requestId, meta);
   if (provider === "fal") return falPoll(meta);
+  if (provider === "dashscope") return dashPoll(requestId);
   return provider === "evolink" ? evolinkPoll(requestId) : arkPoll(requestId);
 }
 
@@ -316,5 +383,11 @@ export async function balances(force = false): Promise<Balance[]> {
 }
 
 export function keyStatus() {
-  return { fal: Boolean(secret("FAL_KEY")), modelark: Boolean(secret("ARK_API_KEY")), evolink: Boolean(secret("EVOLINK_API_KEY")) };
+  return {
+    fal: Boolean(secret("FAL_KEY")),
+    modelark: Boolean(secret("ARK_API_KEY")),
+    evolink: Boolean(secret("EVOLINK_API_KEY")),
+    dashscope: Boolean(secret("DASHSCOPE_API_KEY")),
+    dashscope_url: Boolean(secret("DASHSCOPE_BASE_URL")),
+  };
 }

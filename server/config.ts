@@ -45,7 +45,7 @@ export const config = {
 
 // Keys are re-read when ~/Studio/.env changes, so pasting a key takes effect without a restart.
 let envCache = { mtimeMs: 0, values: {} as Record<string, string> };
-export type SecretName = "FAL_KEY" | "ARK_API_KEY" | "EVOLINK_API_KEY" | "FAL_ADMIN_KEY";
+export type SecretName = "FAL_KEY" | "ARK_API_KEY" | "EVOLINK_API_KEY" | "FAL_ADMIN_KEY" | "DASHSCOPE_API_KEY" | "DASHSCOPE_BASE_URL";
 export function secret(name: SecretName): string | undefined {
   try {
     const { mtimeMs } = fs.statSync(paths.env);
@@ -56,7 +56,7 @@ export function secret(name: SecretName): string | undefined {
   return envCache.values[name] || process.env[name] || undefined;
 }
 
-const SECRET_NAMES: SecretName[] = ["FAL_KEY", "ARK_API_KEY", "EVOLINK_API_KEY", "FAL_ADMIN_KEY"];
+const SECRET_NAMES: SecretName[] = ["FAL_KEY", "ARK_API_KEY", "EVOLINK_API_KEY", "FAL_ADMIN_KEY", "DASHSCOPE_API_KEY", "DASHSCOPE_BASE_URL"];
 
 /** Saves keys typed into the app's Keys screen to ~/Studio/.env. An empty string removes a key. Values are never returned. */
 export function saveSecrets(values: Record<string, unknown>) {
@@ -64,7 +64,13 @@ export function saveSecrets(values: Record<string, unknown>) {
   for (const name of SECRET_NAMES) {
     const raw = values[name];
     if (typeof raw !== "string") continue;
-    const value = raw.trim();
+    let value = raw.trim();
+    // Workspace URL: keep only scheme + host (people paste it with /api/v1/... or a trailing slash).
+    if (name === "DASHSCOPE_BASE_URL" && value) {
+      const m = value.match(/^https:\/\/[a-z0-9.-]+\.aliyuncs\.com/i);
+      if (!m) throw new Error("The Alibaba workspace URL should look like https://ws-xxxx.us-east-1.maas.aliyuncs.com");
+      value = m[0].toLowerCase();
+    }
     if (/[\r\n\s"'#]/.test(value) || value.length > 400) throw new Error(`${name} does not look like a key — paste it without spaces or quotes`);
     const line = `${name}=${value}`;
     const existing = new RegExp(`^\\s*${name}\\s*=.*$`, "m");
@@ -74,4 +80,9 @@ export function saveSecrets(values: Record<string, unknown>) {
   }
   fs.writeFileSync(paths.env, text, { mode: 0o600 });
   envCache = { mtimeMs: 0, values: {} };
+}
+
+/** Alibaba Model Studio host for the owner's workspace (region decides the price list). */
+export function dashscopeBase(): string {
+  return (secret("DASHSCOPE_BASE_URL") || "https://dashscope-intl.aliyuncs.com").replace(/\/+$/, "");
 }
