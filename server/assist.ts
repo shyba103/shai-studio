@@ -2,11 +2,11 @@
 // model, looking at the reference images when there are any. Runs on an LLM through fal (same FAL_KEY).
 import crypto from "node:crypto";
 import { assertWithinCap } from "./budget.ts";
-import { config } from "./config.ts";
+import { config, secret } from "./config.ts";
 import { db, monthKey, now } from "./db.ts";
 import { ensureUploaded, loadRefs } from "./jobs.ts";
 import { getModel, normalizeParams, type ModelDef, type Params, type Refs } from "./models.ts";
-import { falRun } from "./providers.ts";
+import { falRun, geminiText } from "./providers.ts";
 
 export const ASSIST_MODEL = "anthropic/claude-sonnet-5";
 /** Upper bound used for the cap check; the real cost (usually well under a cent) is recorded afterwards. */
@@ -80,12 +80,19 @@ Task: turn the user's brief (often in Hebrew) into the best English prompt for t
 - If the brief is already a good English prompt, tighten it rather than rewriting it.
 - Output only the prompt text — no preamble, no quotes around it, no markdown, no explanations.`;
 
-  // Let the model see the reference images (already hosted for generation anyway).
-  const images = (await Promise.all(refs.image.slice(0, 6).map(ensureUploaded))).map((a) => a.remote_url!);
-  const input: Record<string, unknown> = { model: ASSIST_MODEL, system_prompt: system, prompt: brief, temperature: 0.7, max_tokens: 1200 };
-  const result = config.mock
-    ? { output: `[MOCK EN PROMPT for ${model.id}] ${brief}`, usage: { cost: 0 } }
-    : await falRun(images.length ? "openrouter/router/vision" : "openrouter/router", images.length ? { ...input, image_urls: images } : input);
+  // With a Gemini key the assistant runs straight on Google (cheapest, no middleman); otherwise through fal.
+  const viaGoogle = !config.mock && Boolean(secret("GEMINI_API_KEY"));
+  let result: any;
+  if (config.mock) {
+    result = { output: `[MOCK EN PROMPT for ${model.id}] ${brief}`, usage: { cost: 0 } };
+  } else if (viaGoogle) {
+    result = await geminiText(system, brief, refs.image.slice(0, 6));
+  } else {
+    // Let the model see the reference images (already hosted for generation anyway).
+    const images = (await Promise.all(refs.image.slice(0, 6).map(ensureUploaded))).map((a) => a.remote_url!);
+    const input: Record<string, unknown> = { model: ASSIST_MODEL, system_prompt: system, prompt: brief, temperature: 0.7, max_tokens: 1200 };
+    result = await falRun(images.length ? "openrouter/router/vision" : "openrouter/router", images.length ? { ...input, image_urls: images } : input);
+  }
 
   const prompt = String(result?.output ?? "").trim();
   if (!prompt) throw new Error(result?.error ? `Prompt assistant failed: ${result.error}` : "Prompt assistant returned nothing");
@@ -94,7 +101,7 @@ Task: turn the user's brief (often in Hebrew) into the best English prompt for t
   // Recorded as a (hidden) job so the monthly spend and cap stay complete.
   db.prepare(
     `INSERT INTO jobs (id, model, prompt, params, refs, status, provider, cost_estimate, cost_actual, outputs, created_at, started_at, finished_at, month)
-     VALUES (?, 'prompt-assistant', ?, ?, '[]', 'done', 'fal', ?, ?, '[]', ?, ?, ?, ?)`,
-  ).run(crypto.randomUUID(), brief, JSON.stringify({ for: model.id }), cost, cost, now(), now(), now(), monthKey());
+     VALUES (?, 'prompt-assistant', ?, ?, '[]', 'done', ?, ?, ?, '[]', ?, ?, ?, ?)`,
+  ).run(crypto.randomUUID(), brief, viaGoogle ? "gemini" : "fal", JSON.stringify({ for: model.id }), cost, cost, now(), now(), now(), monthKey());
   return { prompt, cost };
 }

@@ -186,6 +186,31 @@ async function geminiRun(call: Extract<ProviderCall, { provider: "gemini" }>): P
   return { requestId, meta: { model: call.model } };
 }
 
+/**
+ * Text answer from Gemini (prompt assistant). Images go inline. Returns { output, usage: { cost } }.
+ * Priced at Gemini Flash list rates ($0.30 / M in, $2.50 / M out incl. thinking) — an estimate, usually under a cent.
+ */
+export async function geminiText(system: string, text: string, images: AssetRow[]) {
+  const key = requireKey("GEMINI_API_KEY");
+  const parts: Record<string, unknown>[] = [{ text }];
+  for (const a of images) parts.push({ inline_data: { mime_type: a.mime, data: uploadBytes(a).toString("base64") } });
+  const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent", {
+    method: "POST",
+    headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      system_instruction: { parts: [{ text: system }] },
+      contents: [{ role: "user", parts }],
+      generationConfig: { temperature: 0.7, maxOutputTokens: 4096 },
+    }),
+  });
+  const data = await readJson(res);
+  if (!res.ok) throw new ProviderError(`Prompt assistant (Google): HTTP ${res.status}: ${data?.error?.message ?? data?.raw ?? ""}`);
+  const output = (data?.candidates?.[0]?.content?.parts ?? []).filter((p: any) => p.text && !p.thought).map((p: any) => p.text).join("").trim();
+  const u = data?.usageMetadata ?? {};
+  const cost = ((u.promptTokenCount ?? 0) * 0.3 + ((u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0)) * 2.5) / 1e6;
+  return { output, usage: { cost }, error: output ? undefined : data?.candidates?.[0]?.finishReason ?? "empty answer" };
+}
+
 function geminiPoll(requestId: string): PollResult {
   const r = geminiResults.get(requestId);
   if (!r) return { state: "failed", error: "The result was lost when Shai Studio restarted during this job. Click Reuse to make it again." };
