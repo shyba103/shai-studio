@@ -58,6 +58,8 @@ To restore: put the three items back into `~/Studio/` while the app is stopped.
 | BytePlus ModelArk | Seedance 2.5 (direct, cheapest, native 1080p) | `ARK_API_KEY` |
 | fal.ai | GPT Image 2.5, Nano Banana 2.1 / 2, MiniMax H3, Kling v3, Topaz upscale, Seedance fallback, and hosting reference files | `FAL_KEY` |
 
+**FLUX 3.1 Video** (Black Forest Labs, called directly with `BFL_API_KEY`): 5–20 s with sound, quality or fast, 720p–4K, up to 8 image/video/audio references or a start frame. Priced per second of output.
+
 **Nano Banana 3** (Google, called directly on the Gemini API with `GEMINI_API_KEY`; billing must be on): image generation and editing with up to 14 references, 1K/2K/4K, from $0.034 per image.
 
 **HappyWan** (Alibaba, called directly on Alibaba Cloud Model Studio with `DASHSCOPE_API_KEY` + `DASHSCOPE_BASE_URL`): up to 45 s with sound; text, first/last frame, up to 50 images + 10 videos + 10 audio as references, extend and edit. Billed per second of output (plus input video). A Global-region workspace (US, Frankfurt, Tokyo, Hong Kong) is cheaper than Singapore.

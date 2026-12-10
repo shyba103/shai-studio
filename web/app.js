@@ -43,8 +43,8 @@ $("#capBtn").onclick = async () => {
 const LOW_BALANCE_USD = 3;
 function renderBalances(list) {
   const byProvider = Object.fromEntries(list.map((b) => [b.provider, b]));
-  const chips = [["fal", "fal"], ["modelark", "ModelArk"], ["evolink", "EvoLink"], ["dashscope", "Alibaba"], ["gemini", "Google"]]
-    .filter(([id]) => !["evolink", "dashscope", "gemini"].includes(id) || state.keys[id])
+  const chips = [["fal", "fal"], ["modelark", "ModelArk"], ["evolink", "EvoLink"], ["dashscope", "Alibaba"], ["gemini", "Google"], ["bfl", "BFL"]]
+    .filter(([id]) => !["evolink", "dashscope", "gemini", "bfl"].includes(id) || state.keys[id])
     .map(([id, label]) => {
       if (!state.keys[id]) return `<span class="badge missing" title="Add key to ${esc(state.envFile)} (no restart needed)">${label} ✗</span>`;
       const b = byProvider[id];
@@ -800,6 +800,7 @@ const KEY_FIELDS = [
   ["FAL_KEY", "fal", "fal.ai", "https://fal.ai/dashboard/keys", "Images, MiniMax, Kling, upscaling, the prompt assistant and hosting of reference files. Needed for almost everything."],
   ["EVOLINK_API_KEY", "evolink", "EvoLink", "https://evolink.ai", "Optional. Seedance with people in the references, and MAGI-2."],
   ["ARK_API_KEY", "modelark", "BytePlus ModelArk", "https://console.byteplus.com/ark", "Optional. Seedance direct — the cheapest route."],
+  ["BFL_API_KEY", "bfl", "Black Forest Labs (FLUX)", "https://dashboard.bfl.ai", "Optional. FLUX 3.1 Video straight from BFL. Create the key in the BFL dashboard → API Keys."],
   ["GEMINI_API_KEY", "gemini", "Google Gemini API", "https://aistudio.google.com/apikey", "Optional. Nano Banana 3 straight from Google. The key's project needs billing turned on (no free tier)."],
   ["DASHSCOPE_API_KEY", "dashscope", "Alibaba Model Studio key", "https://modelstudio.console.alibabacloud.com", "Optional. HappyWan straight from Alibaba. Create the key in Model Studio → API Key."],
   ["DASHSCOPE_BASE_URL", "dashscope_url", "Alibaba workspace URL", "https://modelstudio.console.alibabacloud.com", "Goes with the Alibaba key, e.g. https://ws-xxxx.us-east-1.maas.aliyuncs.com. A US, Frankfurt, Tokyo or Hong Kong workspace is about 17% cheaper than Singapore."],

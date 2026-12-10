@@ -27,6 +27,7 @@ export type ProviderCall =
   | { provider: "modelark"; body: Record<string, unknown> }
   | { provider: "evolink"; body: Record<string, unknown> }
   | { provider: "dashscope"; body: Record<string, unknown> }
+  | { provider: "bfl"; endpoint: string; body: Record<string, unknown> }
   | { provider: "gemini"; model: string; prompt: string; images: { path: string; mime: string; asset: AssetRow }[]; generationConfig: Record<string, unknown> };
 
 export type ModelDef = {
@@ -37,7 +38,7 @@ export type ModelDef = {
   kind: "image" | "video" | "audio";
   /** The model works from its references alone; the prompt box is ignored. */
   noPrompt?: boolean;
-  provider: "fal" | "modelark" | "evolink" | "dashscope" | "gemini";
+  provider: "fal" | "modelark" | "evolink" | "dashscope" | "gemini" | "bfl";
   refs: { image?: number; video?: number; audio?: number };
   params: ParamSpec[];
   note?: string;
@@ -1086,6 +1087,79 @@ const happywan: ModelDef = {
   },
 };
 
+// ---------- FLUX 3.1 Video (Black Forest Labs), direct from BFL ----------
+// Released 2026-12-09. List $/s of output by mode and resolution; references raise the rate slightly and are not
+// billed themselves. Launch discount: 50% until 2026-12-23, 25% until 2027-01-06 (applied automatically).
+const FLUX31_RATE = {
+  quality: { plain: { hd: 0.12, fhd: 0.22, qhd: 0.28, uhd: 0.41 }, refs: { hd: 0.13, fhd: 0.23, qhd: 0.3, uhd: 0.44 } },
+  fast: { plain: { hd: 0.1, fhd: 0.2, qhd: 0.26, uhd: 0.39 }, refs: { hd: 0.11, fhd: 0.21, qhd: 0.28, uhd: 0.42 } },
+} as const;
+const FLUX_RES_LABEL: Record<string, string> = { hd: "720p", fhd: "1080p", qhd: "1440p", uhd: "4K" };
+function flux31Discount(now = new Date()) {
+  if (now < new Date("2026-12-23T00:00:00Z")) return { factor: 0.5, note: "launch price −50% until Dec 23" };
+  if (now < new Date("2027-01-06T00:00:00Z")) return { factor: 0.75, note: "launch price −25% until Jan 6" };
+  return { factor: 1, note: "" };
+}
+
+const flux31: ModelDef = {
+  id: "flux-3.1-video",
+  label: "FLUX 3.1 Video · BFL direct (new)",
+  group: "Video — FLUX",
+  kind: "video",
+  provider: "bfl",
+  refs: { image: 8, video: 8, audio: 8 },
+  params: [
+    { key: "mode", label: "Mode", type: "select", options: ["quality", "fast"], default: "quality", help: "fast = quicker and cheaper, good for drafts" },
+    { key: "resolution", label: "Resolution", type: "select", options: ["hd", "fhd", "qhd", "uhd"], default: "fhd", help: "hd 720p · fhd 1080p · qhd 1440p · uhd 4K" },
+    { key: "ratio", label: "Aspect", type: "select", options: ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9", "2:1", "9:21", "auto"], default: "9:16" },
+    { key: "duration", label: "Seconds", type: "number", min: 5, max: 20, default: 6 },
+    {
+      key: "image_role",
+      label: "Images as",
+      type: "select",
+      options: ["reference", "first_frame"],
+      default: "reference",
+      help: "reference = up to 8 images, videos or audio (image 1, video 1…); first_frame = animate one image",
+    },
+  ],
+  note: "Black Forest Labs' newest video model, straight from BFL: 5–20 s with sound, up to 8 references (images, clips, audio) or a start frame. Needs a BFL API key under Keys.",
+  validate(p, refs) {
+    const total = refs.image.length + refs.video.length + refs.audio.length;
+    if (total > 8) throw new Error(`FLUX 3.1 takes up to 8 references in total (you have ${total})`);
+    if (p.image_role === "first_frame" && (refs.image.length !== 1 || refs.video.length || refs.audio.length)) {
+      throw new Error("first_frame takes exactly 1 image and no video or audio — use reference mode for more");
+    }
+  },
+  estimate(p, refs) {
+    const withRefs = p.image_role === "reference" && refs.image.length + refs.video.length + refs.audio.length > 0;
+    const list = FLUX31_RATE[p.mode as "quality" | "fast"][withRefs ? "refs" : "plain"][p.resolution as "hd" | "fhd" | "qhd" | "uhd"];
+    const d = flux31Discount();
+    const rate = list * d.factor;
+    return {
+      usd: rate * p.duration,
+      approx: false,
+      lines: [`${p.duration}s × $${rate.toFixed(3)}/s (${p.mode}, ${FLUX_RES_LABEL[p.resolution]}${withRefs ? ", with references" : ""}${d.note ? `, ${d.note}` : ""})`],
+      warnings: [],
+    };
+  },
+  build(prompt, p, refs) {
+    // The studio labels references "@Image 1"; FLUX 3.1 reads "image 1", "video 1", "audio 1".
+    const text = prompt.replace(/@(Image|Video|Audio)\s*(\d+)/gi, (_m, k, n) => `${k.toLowerCase()} ${n}`);
+    const body: Record<string, unknown> = { prompt: text, mode: p.mode, resolution: p.resolution, aspect_ratio: p.ratio, duration: p.duration };
+    if (p.image_role === "first_frame" && refs.image[0]) {
+      body.start_frame = url(refs.image[0]);
+    } else {
+      const references = [
+        ...refs.image.map((a) => ({ type: "image", url: url(a) })),
+        ...refs.video.map((a) => ({ type: "video", url: url(a) })),
+        ...refs.audio.map((a) => ({ type: "audio", url: url(a) })),
+      ];
+      if (references.length) body.references = references;
+    }
+    return { provider: "bfl", endpoint: "flux-3.1-video", body };
+  },
+};
+
 // ---------- Voice (text to speech) ----------
 // The prompt box holds the exact text to speak, in any language. Prices from the fal model pages, 2026-12-02.
 
@@ -1251,7 +1325,7 @@ export const MODELS: ModelDef[] = [
   seedance20Evolink, seedanceEvolink, magi2, minimax, klingV3,
   seedance20, seedanceModelArk, seedanceFal,
   gptImage("sunburst"), gptImage("flare"), nanoBanana3, nanoBanana21, nanoBanana,
-  happywan, grok, grokExtend,
+  happywan, flux31, grok, grokExtend,
   elevenV3, elevenVoiceChanger, geminiTts, sync3, veedLipsync,
   topaz,
 ];

@@ -218,6 +218,42 @@ function geminiPoll(requestId: string): PollResult {
   return r;
 }
 
+// ---------------- Black Forest Labs (FLUX 3.1 Video), direct ----------------
+
+const bflHeaders = () => ({ "x-key": requireKey("BFL_API_KEY"), "Content-Type": "application/json" });
+
+async function bflSubmit(endpoint: string, body: Record<string, unknown>): Promise<Submitted> {
+  const res = await fetch(`https://api.bfl.ai/v1/${endpoint}`, { method: "POST", headers: bflHeaders(), body: JSON.stringify(body) });
+  const data = await readJson(res);
+  if (!res.ok || !data?.id || !data?.polling_url) {
+    const detail = typeof data?.detail === "string" ? data.detail : JSON.stringify(data?.detail ?? data?.raw ?? data);
+    const hint = res.status === 402 ? " — your BFL credits are used up (not charged). Top up at dashboard.bfl.ai."
+      : res.status === 401 || res.status === 403 ? " — the BFL API key was refused. Check it under Keys."
+      : res.status === 429 ? " — BFL is limiting how many jobs run at once. Wait a moment and click Reuse." : "";
+    throw new ProviderError(`BFL rejected the request: HTTP ${res.status}: ${detail}${hint}`);
+  }
+  return { requestId: data.id, meta: { polling_url: data.polling_url } };
+}
+
+async function bflPoll(meta: Record<string, any>): Promise<PollResult> {
+  const res = await fetch(meta.polling_url, { headers: bflHeaders() });
+  const data = await readJson(res);
+  const status = data?.status;
+  if (status === "Ready") {
+    const sample = data?.result?.sample;
+    if (!sample) return { state: "failed", error: "BFL finished without a video URL", result: data };
+    return { state: "done", outputs: [{ url: sample, kind: "video" }], result: { status, id: data.id } };
+  }
+  if (status === "Request Moderated" || status === "Content Moderated") {
+    return { state: "failed", error: `BFL blocked this (${status}). Rephrase the prompt or change the references.`, result: data };
+  }
+  if (status === "Error" || status === "Task not found") {
+    return { state: "failed", error: `BFL: ${status}${data?.result?.error ?? data?.details ? ` — ${JSON.stringify(data.result?.error ?? data.details)}` : ""}`, result: data };
+  }
+  if (!res.ok && res.status !== 503) return { state: "failed", error: `BFL status: HTTP ${res.status}`, result: data };
+  return { state: "pending" };
+}
+
 // ---------------- Alibaba Model Studio (DashScope) — HappyWan, direct from Alibaba ----------------
 
 const dashHeaders = () => ({ Authorization: `Bearer ${requireKey("DASHSCOPE_API_KEY")}`, "Content-Type": "application/json" });
@@ -381,6 +417,7 @@ export async function submit(call: ProviderCall): Promise<Submitted> {
   if (call.provider === "fal") return falSubmit(call.endpoint, call.input);
   if (call.provider === "dashscope") return dashSubmit(call.body);
   if (call.provider === "gemini") return geminiRun(call);
+  if (call.provider === "bfl") return bflSubmit(call.endpoint, call.body);
   return call.provider === "evolink" ? evolinkSubmit(call.body) : arkSubmit(call.body);
 }
 
@@ -389,6 +426,7 @@ export async function poll(provider: string, requestId: string, meta: Record<str
   if (provider === "fal") return falPoll(meta);
   if (provider === "dashscope") return dashPoll(requestId);
   if (provider === "gemini") return geminiPoll(requestId);
+  if (provider === "bfl") return bflPoll(meta);
   return provider === "evolink" ? evolinkPoll(requestId) : arkPoll(requestId);
 }
 
@@ -469,5 +507,6 @@ export function keyStatus() {
     dashscope: Boolean(secret("DASHSCOPE_API_KEY")),
     dashscope_url: Boolean(secret("DASHSCOPE_BASE_URL")),
     gemini: Boolean(secret("GEMINI_API_KEY")),
+    bfl: Boolean(secret("BFL_API_KEY")),
   };
 }

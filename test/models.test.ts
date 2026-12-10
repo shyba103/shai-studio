@@ -277,3 +277,20 @@ test("Nano Banana 3 goes straight to Google with the right image settings and pr
   assert.throws(() => m.validate!(p, refs({ image: [asset("image", { bytes: 20 * 1024 * 1024 })] })), /18 MB/);
   close(m.actualCost!({ usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 1680, candidatesTokensDetails: [{ modality: "IMAGE", tokenCount: 1680 }] } }, p, refs())!, 0.0519);
 });
+
+test("FLUX 3.1 Video builds BFL requests and prices per second", () => {
+  const m = getModel("flux-3.1-video");
+  const p = normalizeParams(m, { duration: 10, resolution: "fhd", mode: "quality" });
+  const plain = m.estimate(p, refs()).usd;
+  assert.ok(plain > 0 && plain <= 2.2 + 1e-9);
+  assert.ok(m.estimate(p, refs({ image: [asset("image")] })).usd > plain);
+  const call = m.build("@Image 1 dances to @Audio 1", p, refs({ image: [asset("image")], audio: [asset("audio")] })) as any;
+  assert.equal(call.provider, "bfl");
+  assert.equal(call.endpoint, "flux-3.1-video");
+  assert.equal(call.body.prompt, "image 1 dances to audio 1");
+  assert.deepEqual(call.body.references.map((r: any) => r.type), ["image", "audio"]);
+  const ff = m.build("x", normalizeParams(m, { image_role: "first_frame" }), refs({ image: [asset("image")] })) as any;
+  assert.equal(ff.body.start_frame, "https://cdn.test/image");
+  assert.equal(ff.body.references, undefined);
+  assert.throws(() => m.validate!(p, refs({ image: Array(9).fill(asset("image")) })), /up to 8/);
+});

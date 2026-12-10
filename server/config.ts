@@ -45,7 +45,7 @@ export const config = {
 
 // Keys are re-read when ~/Studio/.env changes, so pasting a key takes effect without a restart.
 let envCache = { mtimeMs: 0, values: {} as Record<string, string> };
-export type SecretName = "FAL_KEY" | "ARK_API_KEY" | "EVOLINK_API_KEY" | "FAL_ADMIN_KEY" | "DASHSCOPE_API_KEY" | "DASHSCOPE_BASE_URL" | "GEMINI_API_KEY";
+export type SecretName = "FAL_KEY" | "ARK_API_KEY" | "EVOLINK_API_KEY" | "FAL_ADMIN_KEY" | "DASHSCOPE_API_KEY" | "DASHSCOPE_BASE_URL" | "GEMINI_API_KEY" | "BFL_API_KEY";
 export function secret(name: SecretName): string | undefined {
   try {
     const { mtimeMs } = fs.statSync(paths.env);
@@ -56,7 +56,7 @@ export function secret(name: SecretName): string | undefined {
   return envCache.values[name] || process.env[name] || undefined;
 }
 
-const SECRET_NAMES: SecretName[] = ["FAL_KEY", "ARK_API_KEY", "EVOLINK_API_KEY", "FAL_ADMIN_KEY", "DASHSCOPE_API_KEY", "DASHSCOPE_BASE_URL", "GEMINI_API_KEY"];
+const SECRET_NAMES: SecretName[] = ["FAL_KEY", "ARK_API_KEY", "EVOLINK_API_KEY", "FAL_ADMIN_KEY", "DASHSCOPE_API_KEY", "DASHSCOPE_BASE_URL", "GEMINI_API_KEY", "BFL_API_KEY"];
 
 /** Saves keys typed into the app's Keys screen to ~/Studio/.env. An empty string removes a key. Values are never returned. */
 export function saveSecrets(values: Record<string, unknown>) {
