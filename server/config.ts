@@ -72,6 +72,21 @@ export function saveSecrets(values: Record<string, unknown>) {
       value = m[0].toLowerCase();
     }
     if (/[\r\n\s"'#]/.test(value) || value.length > 400) throw new Error(`${name} does not look like a key — paste it without spaces or quotes`);
+    // Catch a key pasted into the wrong provider's field (it happened: the Alibaba key ended up as FAL_KEY).
+    if (value) {
+      const shape: Partial<Record<SecretName, [RegExp, string]>> = {
+        FAL_KEY: [/^[\w-]+:[\w-]+$/, "a fal key looks like xxxx-xxxx:yyyy (two parts with a colon)"],
+        DASHSCOPE_API_KEY: [/^sk-/, "an Alibaba key starts with sk-"],
+        GEMINI_API_KEY: [/^AIza/, "a Google Gemini key starts with AIza"],
+      };
+      const rule = shape[name];
+      if (rule && !rule[0].test(value)) throw new Error(`That doesn't look like the right key for ${name}: ${rule[1]}. Check you pasted it into the right field.`);
+      for (const other of SECRET_NAMES) {
+        if (other !== name && other !== "DASHSCOPE_BASE_URL" && (values[other] === raw || (values[other] === undefined && secret(other) === value))) {
+          throw new Error(`The key for ${name} is the same as the one saved for ${other} — each provider needs its own key.`);
+        }
+      }
+    }
     const line = `${name}=${value}`;
     const existing = new RegExp(`^\\s*${name}\\s*=.*$`, "m");
     text = existing.test(text) ? text.replace(existing, () => line) : `${text.replace(/\n*$/, "\n")}${line}\n`;
