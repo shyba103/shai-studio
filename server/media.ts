@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -7,6 +8,8 @@ const MIME_BY_EXT: Record<string, string> = {
   ".jpeg": "image/jpeg",
   ".webp": "image/webp",
   ".gif": "image/gif",
+  ".heic": "image/heic",
+  ".heif": "image/heif",
   ".svg": "image/svg+xml",
   ".mp4": "video/mp4",
   ".mov": "video/quicktime",
@@ -30,6 +33,60 @@ export function extFor(mime: string) {
 export function kindOf(mime: string): "image" | "video" | "audio" | null {
   const k = mime.split("/")[0];
   return k === "image" || k === "video" || k === "audio" ? k : null;
+}
+
+/** iPhone photos: HEIC/HEIF by MIME, extension or the file's own "ftyp" brand (browsers on Windows often send no type). */
+export function isHeic(file: string, name: string, mime: string): boolean {
+  if (/^image\/hei[cf]/i.test(mime) || /\.hei[cf]$/i.test(name)) return true;
+  try {
+    const fd = fs.openSync(file, "r");
+    const head = Buffer.alloc(12);
+    fs.readSync(fd, head, 0, 12, 0);
+    fs.closeSync(fd);
+    return head.toString("latin1", 4, 8) === "ftyp" && /^(heic|heix|heim|heis|hevc|hevx|mif1|msf1)$/.test(head.toString("latin1", 8, 12));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Converts a HEIC/HEIF photo to a JPEG next to it (no model accepts HEIC, and most browsers cannot show it).
+ * Mac: the built-in `sips`. Windows: the built-in image codecs through PowerShell (needs Microsoft's free
+ * "HEIF Image Extensions", present on most Windows 10/11 PCs). Long sides over 4096 px are scaled down.
+ */
+export function heicToJpeg(file: string): string {
+  const out = `${file}.jpg`;
+  try {
+    if (process.platform === "darwin") {
+      execFileSync("sips", ["-s", "format", "jpeg", "-s", "formatOptions", "90", "-Z", "4096", file, "--out", out], { stdio: "ignore" });
+    } else if (process.platform === "win32") {
+      const ps = [
+        "$ErrorActionPreference='Stop'",
+        "Add-Type -AssemblyName PresentationCore",
+        "$in=[IO.File]::OpenRead($env:HEIC_IN)",
+        "try {",
+        "$f=[Windows.Media.Imaging.BitmapDecoder]::Create($in,[Windows.Media.Imaging.BitmapCreateOptions]::None,[Windows.Media.Imaging.BitmapCacheOption]::OnLoad).Frames[0]",
+        "$k=[Math]::Min(1.0,4096.0/[Math]::Max($f.PixelWidth,$f.PixelHeight))",
+        "if ($k -lt 1) { $f=New-Object Windows.Media.Imaging.TransformedBitmap($f,(New-Object Windows.Media.ScaleTransform($k,$k))) }",
+        "$e=New-Object Windows.Media.Imaging.JpegBitmapEncoder; $e.QualityLevel=90",
+        "$e.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($f))",
+        "$o=[IO.File]::Create($env:HEIC_OUT); $e.Save($o); $o.Close()",
+        "} finally { $in.Close() }",
+      ].join("\n");
+      execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", ps], { stdio: "ignore", env: { ...process.env, HEIC_IN: file, HEIC_OUT: out }, timeout: 60_000 });
+    } else {
+      throw new Error("unsupported platform");
+    }
+    if (!fs.existsSync(out) || fs.statSync(out).size === 0) throw new Error("no output");
+    return out;
+  } catch {
+    fs.rmSync(out, { force: true });
+    throw new Error(
+      process.platform === "win32"
+        ? "Could not open this iPhone photo (HEIC). Install the free \"HEIF Image Extensions\" from the Microsoft Store, or save the photo as JPG, then try again."
+        : "Could not convert this iPhone photo (HEIC) to JPG. Save it as JPG and try again.",
+    );
+  }
 }
 
 export type Probe = { width?: number; height?: number; duration?: number };

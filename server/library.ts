@@ -5,7 +5,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { paths } from "./config.ts";
 import { db, getAsset, now, type AssetRow, type JobRow } from "./db.ts";
-import { extFor, kindOf, mimeFor, probe } from "./media.ts";
+import { extFor, heicToJpeg, isHeic, kindOf, mimeFor, probe } from "./media.ts";
 import type { Output } from "./providers.ts";
 
 export type SavedOutput = { path: string; kind: "image" | "video" | "audio" };
@@ -71,6 +71,16 @@ export function libraryPath(rel: string) {
 
 /** Registers a file as a reference asset (deduplicated by content hash). Moves `tmpFile` into uploads unless `keepInPlace`. */
 export function registerAsset(file: string, name: string, mimeHint: string, keepInPlace = false): AssetRow {
+  if (isHeic(file, name, mimeHint)) {
+    // iPhone photo: store a JPEG copy instead, since no provider accepts HEIC.
+    let jpeg: string;
+    try {
+      jpeg = heicToJpeg(file);
+    } finally {
+      if (!keepInPlace) fs.rmSync(file, { force: true });
+    }
+    return registerAsset(jpeg, name.replace(/\.hei[cf]$/i, "") + ".jpg", "image/jpeg");
+  }
   const sha256 = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
   const existing = db.prepare("SELECT * FROM assets WHERE sha256 = ?").get(sha256) as AssetRow | undefined;
   if (existing && fs.existsSync(existing.path)) {
