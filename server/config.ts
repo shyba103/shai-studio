@@ -17,9 +17,12 @@ export const paths = {
 
 for (const dir of [paths.home, paths.library, paths.uploads]) fs.mkdirSync(dir, { recursive: true });
 
-// Seed ~/Studio/.env from the template so the owner has a place to paste keys.
+// Seed ~/Studio/.env so each user has a private place for their own keys (filled from the Keys screen).
+// The download package ships no .env file at all; the template is only used when present (developer checkout).
 if (!fs.existsSync(paths.env)) {
-  fs.copyFileSync(path.join(repoRoot, ".env.example"), paths.env);
+  const template = path.join(repoRoot, ".env.example");
+  if (fs.existsSync(template)) fs.copyFileSync(template, paths.env);
+  else fs.writeFileSync(paths.env, "# Your own API keys. Fill them in from the Keys button in Shai Studio. Never share this file.\n");
   fs.chmodSync(paths.env, 0o600);
 }
 
