@@ -469,6 +469,53 @@ const seedance20Evolink: ModelDef = {
   actualCost: (result) => (typeof result?.usage?.cost?.usd === "number" ? result.usage.cost.usd : undefined),
 };
 
+// ---------- Seedance 2.6 via EvoLink (Dec 2026; 720p / 1080p / 4K, up to 30 s, people OK) ----------
+// evolink.ai/seedance-2-6 on 2026-12-23: per output second without video input; with video input the rate is
+// lower but EvoLink bills output + max(input, output) seconds. Audio is free; content filter off adds 10%.
+const EVOLINK26_PRICE = {
+  novideo: { "720p": 0.293, "1080p": 0.721, "4k": 1.164 },
+  video: { "720p": 0.176, "1080p": 0.434, "4k": 0.716 },
+} as const;
+
+const seedance26Evolink: ModelDef = {
+  id: "seedance-2.6-evolink",
+  label: "Seedance 2.6 · EvoLink (newest · people OK · up to 4K)",
+  group: "Video — people OK",
+  kind: "video",
+  provider: "evolink",
+  refs: { image: 30, video: 10, audio: 10 },
+  params: [
+    ...seedanceParams
+      .filter((p) => p.key !== "seed")
+      .map((p) => (p.key === "resolution" ? { ...p, options: ["720p", "1080p", "4k"], default: "1080p" } : p)),
+    { key: "content_filter", label: "Content filter", type: "boolean", default: true, help: "off = fewer refusals, +10% price" },
+  ],
+  note: "ByteDance's newest Seedance (Dec 2026) through EvoLink: sharper action and prompt following, up to 30 s and 4K. Accepts people. Needs EVOLINK_API_KEY.",
+  validate: seedanceValidate,
+  estimate(p, refs) {
+    const hasVideo = refs.video.length > 0;
+    const rate = EVOLINK26_PRICE[hasVideo ? "video" : "novideo"][p.resolution as "720p" | "1080p" | "4k"] * (p.content_filter ? 1 : 1.1);
+    const inputSeconds = refs.video.reduce((sum, v) => sum + (v.duration ?? 15), 0);
+    const billed = hasVideo ? p.duration + Math.max(inputSeconds, p.duration) : p.duration;
+    return {
+      usd: rate * billed,
+      approx: true,
+      lines: [
+        hasVideo
+          ? `${p.duration}s out + max(${inputSeconds}s in, ${p.duration}s) = ${billed}s × $${rate.toFixed(3)}/s (${p.resolution}${p.content_filter ? "" : ", filter off"})`
+          : `${p.duration}s × $${rate.toFixed(3)}/s (${p.resolution}${p.content_filter ? "" : ", filter off"})`,
+      ],
+      warnings: [],
+    };
+  },
+  build(prompt, p, refs) {
+    // Same request shape as 2.5 (no draft mode in 2.6); only the model family differs.
+    const call = seedanceEvolink.build(prompt, { ...p, draft: false, draft_task_id: undefined }, refs) as { provider: "evolink"; body: Record<string, unknown> };
+    return { provider: "evolink", body: { ...call.body, model: String(call.body.model).replace("seedance-2.5", "seedance-2.6") } };
+  },
+  actualCost: (result) => (typeof result?.usage?.cost?.usd === "number" ? result.usage.cost.usd : undefined),
+};
+
 // ---------- GPT Image 2.5 (fal; per-image price by size × quality) ----------
 
 const GPT_QUALITIES = ["low", "medium", "high", "xhigh", "max"];
@@ -748,6 +795,68 @@ const klingV3: ModelDef = {
       };
     }
     return { provider: "fal", endpoint: "fal-ai/kling-video/v3/pro/text-to-video", input: { ...input, aspect_ratio: p.aspect_ratio } };
+  },
+};
+
+// ---------- Kling 4.5 Preview (fal; Dec 2026; 3–45 s, native audio, 1080p or 480p draft) ----------
+// fal.ai/models/kling/v4.5-preview/image-to-video on 2026-12-22: $0.246/s at 1080p, $0.066/s at 480p (Draft Mode).
+const KLING45_PRICE: Record<string, number> = { "480p": 0.066, "1080p": 0.246 };
+
+const kling45: ModelDef = {
+  id: "kling-4.5-preview",
+  label: "Kling 4.5 Preview · fal (newest · up to 45 s)",
+  group: "Video — people OK",
+  kind: "video",
+  provider: "fal",
+  refs: { image: 2 },
+  frames: "always",
+  params: [
+    { key: "duration", label: "Seconds", type: "number", min: 3, max: 45, default: 10 },
+    { key: "resolution", label: "Resolution", type: "select", options: ["1080p", "480p"], default: "1080p", help: "480p = cheap draft" },
+    { key: "aspect_ratio", label: "Aspect (text only)", type: "select", options: ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9", "auto"], default: "9:16" },
+  ],
+  note: "Kling's newest model (Dec 2026): up to 45 s with native sound. Add a start frame and optionally an end frame (call them @image_1 / @image_2 in the prompt); no images = text to video.",
+  estimate(p) {
+    const rate = KLING45_PRICE[p.resolution] ?? KLING45_PRICE["1080p"];
+    return { usd: rate * p.duration, approx: true, lines: [`${p.duration}s × $${rate}/s (${p.resolution}, sound included)`], warnings: [] };
+  },
+  build(prompt, p, refs) {
+    const input: Record<string, unknown> = { prompt, duration: p.duration, resolution: p.resolution };
+    if (refs.image.length) {
+      return {
+        provider: "fal",
+        endpoint: "kling/v4.5-preview/image-to-video",
+        input: { ...input, start_image_url: url(refs.image[0]), ...(refs.image[1] ? { end_image_url: url(refs.image[1]) } : {}) },
+      };
+    }
+    return { provider: "fal", endpoint: "kling/v4.5-preview/text-to-video", input: { ...input, aspect_ratio: p.aspect_ratio } };
+  },
+};
+
+// ---------- Meta Muse Video 2 (fal; 4–30 s, 720p, $0.08/s) ----------
+const MUSE2_USD_PER_SECOND = 0.08;
+
+const museVideo2: ModelDef = {
+  id: "muse-video-2",
+  label: "Meta Muse Video 2 · fal (cheap · up to 30 s)",
+  group: "Video — people OK",
+  kind: "video",
+  provider: "fal",
+  refs: { image: 1 },
+  frames: "always",
+  params: [
+    { key: "duration", label: "Seconds", type: "number", min: 4, max: 30, default: 5 },
+    { key: "aspect_ratio", label: "Aspect", type: "select", options: ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9", "auto"], default: "9:16", help: "auto = follow the start image" },
+  ],
+  note: "Meta's Muse Video 2: 720p, up to 30 s, $0.08 per second. Add a start frame to animate it, or none for text to video.",
+  estimate(p) {
+    return { usd: MUSE2_USD_PER_SECOND * p.duration, approx: false, lines: [`${p.duration}s × $${MUSE2_USD_PER_SECOND}/s (720p)`], warnings: [] };
+  },
+  build(prompt, p, refs) {
+    const input: Record<string, unknown> = { prompt, duration: p.duration, resolution: "720p" };
+    if (p.aspect_ratio !== "auto") input.aspect_ratio = p.aspect_ratio;
+    if (refs.image.length) return { provider: "fal", endpoint: "meta/muse-video-2/image-to-video", input: { ...input, image_url: url(refs.image[0]) } };
+    return { provider: "fal", endpoint: "meta/muse-video-2/text-to-video", input };
   },
 };
 
@@ -1322,7 +1431,7 @@ function topazFactor(target: string, shortSide: number) {
 // Menu order. The owner mostly shoots people, so Seedance through EvoLink (which accepts them) is the default,
 // followed by the cheaper MiniMax and Kling; ModelArk's cheaper Seedance is kept for references without people.
 export const MODELS: ModelDef[] = [
-  seedance20Evolink, seedanceEvolink, magi2, minimax, klingV3,
+  seedance20Evolink, seedanceEvolink, seedance26Evolink, kling45, magi2, minimax, museVideo2, klingV3,
   seedance20, seedanceModelArk, seedanceFal,
   gptImage("sunburst"), gptImage("flare"), nanoBanana3, nanoBanana21, nanoBanana,
   happywan, flux31, grok, grokExtend,
