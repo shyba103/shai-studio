@@ -1421,6 +1421,116 @@ function lipsync(id: string, label: string, endpoint: string, usdPerMinute: numb
 
 const sync3 = lipsync("sync-3", "sync-3 Lipsync · best quality", "fal-ai/sync-lipsync/v3", 8, true);
 const veedLipsync = lipsync("veed-lipsync", "VEED Lipsync · cheap", "veed/lipsync", 0.4, false);
+const sync2Pro = lipsync("sync-2-pro", "sync-2 Pro Lipsync · keeps teeth & face detail", "fal-ai/sync-lipsync/v2/pro", 5, true);
+
+// ---------- Talking photo: one image + one audio clip → a video of that person speaking the audio ----------
+// All fal, billed per second of output (= the audio length). Prices checked on fal.ai on 2026-12-30.
+
+type TalkingOpts = {
+  id: string;
+  label: string;
+  endpoint: string;
+  /** USD per output second, by resolution (key "" when the model has no resolution choice). */
+  rates: Record<string, number>;
+  /** Longest audio the model accepts, by resolution. */
+  maxSeconds?: Record<string, number>;
+  prompt: "none" | "optional" | "required";
+  extraParams?: ParamSpec[];
+  extraInput?(p: Params, seconds: number): Record<string, unknown>;
+};
+
+function talkingPhoto(o: TalkingOpts): ModelDef {
+  const resolutions = Object.keys(o.rates).filter((r) => r);
+  const params: ParamSpec[] = resolutions.length > 1
+    ? [{ key: "resolution", label: "Resolution", type: "select", options: resolutions, default: resolutions[0] }]
+    : [];
+  const rateOf = (p: Params) => o.rates[(p.resolution as string) ?? ""] ?? o.rates[resolutions[0] ?? ""];
+  const audioSeconds = (refs: Refs, warnings: string[]) => {
+    const d = refs.audio[0]?.duration;
+    if (d == null) {
+      warnings.push("Unknown audio length; assuming 15 s");
+      return 15;
+    }
+    return d;
+  };
+  return {
+    id: o.id,
+    label: o.label,
+    group: "Voice & lip sync",
+    kind: "video",
+    provider: "fal",
+    refs: { image: 1, audio: 1 },
+    noPrompt: o.prompt === "none" ? true : undefined,
+    params: [...params, ...(o.extraParams ?? [])],
+    note:
+      "Talking photo: add one image of the person and one audio clip (upload, or a voice made here → Use as reference). The video is as long as the audio." +
+      (o.prompt === "required" ? " Describe the scene / expression in the prompt." : o.prompt === "optional" ? " Prompt is optional (expression, gestures)." : ""),
+    validate(p, refs) {
+      if (refs.image.length !== 1 || refs.audio.length !== 1 || refs.video.length) throw new Error("Talking photo needs exactly 1 image and 1 audio clip");
+      const max = o.maxSeconds?.[(p.resolution as string) ?? ""] ?? o.maxSeconds?.[""];
+      const d = refs.audio[0].duration;
+      if (max && d != null && d > max) throw new Error(`Audio is ${d.toFixed(1)} s; this model takes at most ${max} s${resolutions.length > 1 ? ` at ${p.resolution}` : ""}`);
+    },
+    estimate(p, refs) {
+      const warnings: string[] = [];
+      if (!refs.image.length || !refs.audio.length) return { usd: 0, approx: true, lines: ["Add an image and an audio clip to price the talking video"], warnings };
+      const seconds = audioSeconds(refs, warnings);
+      const rate = rateOf(p);
+      return { usd: seconds * rate, approx: true, lines: [`${seconds.toFixed(1)}s × $${rate}/s${p.resolution ? ` (${p.resolution})` : ""}`], warnings };
+    },
+    build(prompt, p, refs) {
+      const input: Record<string, unknown> = { image_url: url(refs.image[0]), audio_url: url(refs.audio[0]) };
+      if (resolutions.length > 1) input.resolution = p.resolution;
+      if (o.prompt === "required") input.prompt = prompt.trim() || "A person talking naturally to the camera";
+      else if (o.prompt === "optional" && prompt.trim()) input.prompt = prompt.trim();
+      Object.assign(input, o.extraInput?.(p, refs.audio[0]?.duration ?? 15) ?? {});
+      return { provider: "fal", endpoint: o.endpoint, input };
+    },
+  };
+}
+
+const omnihuman15 = talkingPhoto({
+  id: "omnihuman-1.5",
+  label: "OmniHuman 1.5 · talking photo, best acting",
+  endpoint: "fal-ai/bytedance/omnihuman/v1.5",
+  rates: { "720p": 0.16, "1080p": 0.16 },
+  maxSeconds: { "720p": 60, "1080p": 30 },
+  prompt: "optional",
+  extraParams: [{ key: "turbo_mode", label: "Turbo (faster, slightly lower quality)", type: "boolean", default: false }],
+  extraInput: (p) => ({ turbo_mode: !!p.turbo_mode }),
+});
+const klingAvatarPro = talkingPhoto({
+  id: "kling-avatar-v2-pro",
+  label: "Kling Avatar 2 Pro · talking photo",
+  endpoint: "fal-ai/kling-video/ai-avatar/v2/pro",
+  rates: { "": 0.115 },
+  prompt: "optional",
+});
+const klingAvatarStd = talkingPhoto({
+  id: "kling-avatar-v2-standard",
+  label: "Kling Avatar 2 Standard · talking photo, cheap",
+  endpoint: "fal-ai/kling-video/ai-avatar/v2/standard",
+  rates: { "": 0.0562 },
+  prompt: "optional",
+});
+const veedFabric = talkingPhoto({
+  id: "veed-fabric-1.0",
+  label: "VEED Fabric 1.0 · talking photo, long clips",
+  endpoint: "veed/fabric-1.0",
+  rates: { "480p": 0.08, "720p": 0.15 },
+  maxSeconds: { "480p": 300, "720p": 300 },
+  prompt: "none",
+});
+const infinitalk = talkingPhoto({
+  id: "infinitalk",
+  label: "InfiniTalk · talking photo with body motion",
+  endpoint: "fal-ai/infinitalk",
+  rates: { "480p": 0.2, "720p": 0.2 },
+  maxSeconds: { "480p": 28, "720p": 28 },
+  prompt: "required",
+  // 25 fps; the model takes 41–721 frames, so the frame count follows the audio.
+  extraInput: (_p, seconds) => ({ num_frames: Math.min(721, Math.max(41, Math.ceil(seconds * 25) + 1)) }),
+});
 
 function topazFactor(target: string, shortSide: number) {
   if (target === "2x") return 2;
@@ -1435,7 +1545,8 @@ export const MODELS: ModelDef[] = [
   seedance20, seedanceModelArk, seedanceFal,
   gptImage("sunburst"), gptImage("flare"), nanoBanana3, nanoBanana21, nanoBanana,
   happywan, flux31, grok, grokExtend,
-  elevenV3, elevenVoiceChanger, geminiTts, sync3, veedLipsync,
+  elevenV3, elevenVoiceChanger, geminiTts, sync3, sync2Pro, veedLipsync,
+  omnihuman15, klingAvatarPro, klingAvatarStd, veedFabric, infinitalk,
   topaz,
 ];
 

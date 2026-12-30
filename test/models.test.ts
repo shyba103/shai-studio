@@ -294,3 +294,29 @@ test("FLUX 3.1 Video builds BFL requests and prices per second", () => {
   assert.equal(ff.body.references, undefined);
   assert.throws(() => m.validate!(p, refs({ image: Array(9).fill(asset("image")) })), /up to 8/);
 });
+
+test("Talking-photo models take 1 image + 1 audio and are priced by audio length", () => {
+  const pair = refs({ image: [asset("image")], audio: [asset("audio", { duration: 10 })] });
+  const omni = getModel("omnihuman-1.5");
+  const op = normalizeParams(omni, {});
+  assert.equal(op.resolution, "720p");
+  close(omni.estimate(op, pair).usd, 1.6);
+  const oc = omni.build("smiles", op, pair) as any;
+  assert.equal(oc.endpoint, "fal-ai/bytedance/omnihuman/v1.5");
+  assert.deepEqual(oc.input, { image_url: "https://cdn.test/image", audio_url: "https://cdn.test/audio", resolution: "720p", prompt: "smiles", turbo_mode: false });
+  const long = refs({ image: [asset("image")], audio: [asset("audio", { duration: 40 })] });
+  assert.throws(() => omni.validate!(normalizeParams(omni, { resolution: "1080p" }), long), /at most 30 s/);
+  omni.validate!(op, long);
+  assert.throws(() => omni.validate!(op, refs({ image: [asset("image")] })), /1 image and 1 audio/);
+  close(getModel("kling-avatar-v2-pro").estimate({}, pair).usd, 1.15);
+  close(getModel("kling-avatar-v2-standard").estimate({}, pair).usd, 0.562);
+  assert.equal((getModel("kling-avatar-v2-pro").build("", {}, pair) as any).input.prompt, undefined);
+  const fabric = getModel("veed-fabric-1.0");
+  close(fabric.estimate(normalizeParams(fabric, { resolution: "720p" }), pair).usd, 1.5);
+  assert.equal((fabric.build("ignored", normalizeParams(fabric, {}), pair) as any).input.prompt, undefined);
+  const inf = getModel("infinitalk");
+  const ic = inf.build("", normalizeParams(inf, {}), pair) as any;
+  assert.equal(ic.input.num_frames, 251);
+  assert.ok(ic.input.prompt.length > 0);
+  close(getModel("sync-2-pro").estimate({}, refs({ video: [asset("video", { duration: 12 })], audio: [asset("audio", { duration: 12 })] })).usd, 1);
+});
